@@ -1,0 +1,15 @@
+{
+  "name": "hive",
+  "version": "1.0.0",
+  "description": "Hive: two boss AIs sharing a Main Brain (Obsidian vault) and a Mini Brain, with MCP/AI plugins",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test tests/hive.test.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0",
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  },
+  "private": true,
+  "type": "module"
+}

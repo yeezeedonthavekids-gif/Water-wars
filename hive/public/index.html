@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Hive</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐝</text></svg>" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header>
+    <div class="brand">🐝 <b>Hive</b></div>
+    <nav>
+      <button data-tab="hive" class="active">Bosses</button>
+      <button data-tab="inbox">Inbox <span id="inboxCount" class="pill"></span></button>
+      <button data-tab="brain">Main Brain</button>
+      <button data-tab="mini">Mini Brain</button>
+      <button data-tab="plugins">Plugins</button>
+    </nav>
+    <div id="focusBar" title="The Mini Brain's focus: what the whole hive is working on">🎯 <span id="focusText">no focus set</span></div>
+  </header>
+
+  <main>
+    <!-- BOSSES -->
+    <section id="tab-hive" class="tab active">
+      <div id="bossGrid" class="boss-grid"></div>
+      <div class="panel feed-panel">
+        <h3>Live activity</h3>
+        <ol id="feed" class="feed"></ol>
+      </div>
+    </section>
+
+    <!-- INBOX -->
+    <section id="tab-inbox" class="tab">
+      <div class="panel">
+        <h3>Feed the hive</h3>
+        <p class="hint">Drop in anything: notes, links, PDFs, images, 3D models (.glb .obj .blend…), code, datasets.</p>
+        <div id="drop" class="drop">Drop files here or <label class="link">browse<input id="fileInput" type="file" multiple hidden /></label></div>
+        <div class="row">
+          <input id="inTitle" placeholder="Title (optional)" />
+          <input id="inUrl" placeholder="Link (optional)" />
+        </div>
+        <textarea id="inText" rows="4" placeholder="Paste text, or tell the boss what to do with it…"></textarea>
+        <div class="row">
+          <label>Boss <select id="inBoss"></select></label>
+          <label>Mode
+            <select id="inMode"><option value="learn">Learn</option><option value="build">Build</option><option value="experiment">Experiment</option></select>
+          </label>
+          <label class="check"><input type="checkbox" id="inNow" checked /> start now</label>
+          <button id="inSend" class="primary">Send to hive</button>
+        </div>
+        <div id="pendingFiles" class="hint"></div>
+      </div>
+      <div class="panel"><h3>Inbox</h3><ul id="inboxList" class="list"></ul></div>
+    </section>
+
+    <!-- MAIN BRAIN -->
+    <section id="tab-brain" class="tab">
+      <div class="brain-layout">
+        <aside class="panel">
+          <div class="row"><input id="brainSearch" placeholder="Search the Main Brain…" /><button id="newNote" title="New note">＋</button></div>
+          <p class="hint" id="vaultPath"></p>
+          <ul id="noteList" class="list notes"></ul>
+        </aside>
+        <div class="panel note-panel">
+          <div class="row">
+            <input id="notePath" placeholder="Folder/Note name.md" />
+            <button id="toggleEdit">Edit</button>
+            <button id="saveNote" class="primary" hidden>Save</button>
+            <button id="deleteNote" class="danger">Delete</button>
+          </div>
+          <div id="noteView" class="md"></div>
+          <textarea id="noteEdit" hidden></textarea>
+          <p class="hint" id="backlinks"></p>
+        </div>
+        <div class="panel graph-panel">
+          <h3>Graph</h3>
+          <canvas id="graph"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- MINI BRAIN -->
+    <section id="tab-mini" class="tab">
+      <div class="panel">
+        <h3>Focus</h3>
+        <p class="hint">One line the whole hive works toward. Both bosses see it on every turn.</p>
+        <div class="row"><input id="focusInput" placeholder="e.g. Learn everything about procedural 3D terrain" /><button id="focusSave" class="primary">Set</button></div>
+      </div>
+      <div class="panel">
+        <h3>Working memory <span class="hint">(shared, the newest <span id="miniMax"></span> thoughts; older ones fade)</span></h3>
+        <div class="row"><input id="miniInput" placeholder="Add a thought for the hive…" /><button id="miniAdd">Add</button><button id="miniClear" class="danger">Clear</button></div>
+        <ul id="miniList" class="list"></ul>
+      </div>
+    </section>
+
+    <!-- PLUGINS -->
+    <section id="tab-plugins" class="tab">
+      <div class="panel">
+        <h3>Quick add</h3>
+        <div id="presets" class="presets"></div>
+      </div>
+      <div class="panel">
+        <h3>Custom plugin</h3>
+        <div class="row">
+          <label>Type <select id="plType"><option value="mcp">MCP server</option><option value="ai">Other AI</option></select></label>
+          <input id="plName" placeholder="name (e.g. blender)" />
+        </div>
+        <div id="plMcp">
+          <div class="row">
+            <label>Transport <select id="plTransport"><option value="stdio">stdio (local command)</option><option value="http">HTTP (URL)</option></select></label>
+            <input id="plCommand" placeholder="command (e.g. uvx)" />
+            <input id="plArgs" placeholder="args (e.g. blender-mcp)" />
+            <input id="plUrl" placeholder="https://…/mcp" hidden />
+          </div>
+        </div>
+        <div id="plAi" hidden>
+          <div class="row">
+            <input id="plBase" placeholder="Base URL (OpenAI-compatible), e.g. http://localhost:11434/v1" />
+            <input id="plModel" placeholder="model" />
+            <input id="plKeyEnv" placeholder="API key env var (optional)" />
+          </div>
+        </div>
+        <button id="plAdd" class="primary">Add plugin</button>
+      </div>
+      <div class="panel"><h3>Installed</h3><ul id="pluginList" class="list"></ul></div>
+    </section>
+  </main>
+
+  <dialog id="bossDialog">
+    <form method="dialog" id="bossForm">
+      <h3>Boss settings</h3>
+      <label>Name <input name="name" /></label>
+      <label>Colour <input name="color" type="color" /></label>
+      <label>Personality / role <textarea name="persona" rows="3"></textarea></label>
+      <label>Model <input name="model" list="models" /></label>
+      <datalist id="models">
+        <option value="claude-opus-5-5"></option>
+        <option value="claude-sonnet-5-5"></option>
+        <option value="claude-haiku-5-5"></option>
+        <option value="claude-fable-5-2"></option>
+      </datalist>
+      <label>Effort
+        <select name="effort"><option>low</option><option>medium</option><option>high</option><option>xhigh</option><option>max</option></select>
+      </label>
+      <fieldset><legend>Plugins this boss may use</legend><div id="bossPlugins"></div></fieldset>
+      <menu><button value="cancel">Cancel</button><button value="save" class="primary">Save</button></menu>
+    </form>
+  </dialog>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
