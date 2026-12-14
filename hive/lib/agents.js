@@ -69,8 +69,11 @@ export const PRESETS = {
     provider: "openai",
     baseUrl: "https://api.mistral.ai/v1",
     apiKeyEnv: "MISTRAL_API_KEY",
-    model: "mistral-large-latest",
-    help: "Sign up at console.mistral.ai, choose the free Experiment plan, and create an API key.",
+    model: "mistral-medium-latest",
+    // The free Experiment plan doesn't include every model; Hive steps down until one works.
+    fallbackModels: ["mistral-small-latest", "open-mistral-nemo", "ministral-8b-latest"],
+    planHelp: "In console.mistral.ai open Billing (or Plans), pick the free Experiment plan and verify your phone. The same key then works.",
+    help: "Sign up at console.mistral.ai, choose the free Experiment plan, verify your phone, and create a key under API Keys (not Codestral).",
     link: "https://console.mistral.ai/api-keys",
   },
   gemini: {
@@ -223,7 +226,7 @@ export function update(agentId, patch) {
   if (!a) throw new Error("no such AI");
   for (const k of EDITABLE) if (k in patch) a[k] = patch[k];
   if (typeof a.args === "string") a.args = a.args.split("\n").map((s) => s.trim()).filter(Boolean);
-  Object.assign(rt(a.id), { signin: "", lastError: "", model: "" });
+  Object.assign(rt(a.id), { signin: "", lastError: "", model: "", tierModel: "" });
   save();
   emit("agents.change");
   return a;
@@ -423,6 +426,9 @@ async function resolveModel(a, headers, signal) {
   return chosen.id;
 }
 
+const TIER_HINT = /tier|subscription|plan|not available|not allowed|no access|does not have access|not found|no endpoints/i;
+const BAD_KEY_HINT = /api[ _-]?key|unauthori[sz]ed|invalid.*(key|token)|authenticat/i;
+
 async function callChat(a, system, prompt, signal) {
   const headers = { "Content-Type": "application/json" };
   if (a.apiKeyEnv) {
@@ -431,18 +437,38 @@ async function callChat(a, system, prompt, signal) {
     headers.Authorization = `Bearer ${k}`;
   }
   const s = AbortSignal.any([signal ?? new AbortController().signal, AbortSignal.timeout(5 * 60_000)]);
-  const model = await resolveModel(a, headers, s);
-  rt(a.id).model = model;
+  const r = rt(a.id);
+  const first = await resolveModel(a, headers, s);
+  // Models this account's plan doesn't include are skipped, stepping down the fallback list.
+  const candidates = [...new Set([r.tierModel || first, first, ...(PRESETS[a.preset]?.fallbackModels ?? [])])];
   const messages = [...(system ? [{ role: "system", content: system }] : []), { role: "user", content: prompt }];
-  const res = await fetch(a.baseUrl.replace(/\/+$/, "") + "/chat/completions", {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ model, messages }),
-    signal: s,
-  });
-  if (res.status === 401 || res.status === 403) {
+  let res, model, notOnPlan = [];
+  for (model of candidates) {
+    r.model = model;
+    res = await fetch(a.baseUrl.replace(/\/+$/, "") + "/chat/completions", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ model, messages }),
+      signal: s,
+    });
+    if (![400, 403, 404].includes(res.status)) break;
+    const why = (await res.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 200);
+    if (TIER_HINT.test(why) && !BAD_KEY_HINT.test(why)) {
+      notOnPlan.push(model);
+      continue;
+    }
+    if (res.status === 403) throw new SignInError(`${a.name}: the key in ${a.apiKeyEnv || "(none)"} was rejected (HTTP 403${why ? `: ${why}` : ""}). New keys can take a few minutes to start working; otherwise paste a fresh key in Settings.`);
+    throw new Error(`${a.name} answered HTTP ${res.status}: ${why}`);
+  }
+  if (notOnPlan.length === candidates.length) throw new Error(`${a.name}: none of these models are on your plan: ${notOnPlan.join(", ")}. Pick another model in its Settings.`);
+  if (res.ok && model !== first) r.tierModel = model;
+  if (res.status === 401) {
     const why = (await res.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 160);
-    throw new SignInError(`${a.name}: the key in ${a.apiKeyEnv || "(none)"} was rejected (HTTP ${res.status}${why ? `: ${why}` : ""}). New keys can take a few minutes to start working; otherwise paste a fresh key in Settings.`);
+    throw new SignInError(`${a.name}: the key in ${a.apiKeyEnv || "(none)"} was rejected (HTTP 401${why ? `: ${why}` : ""}). New keys can take a few minutes to start working; otherwise paste a fresh key in Settings.`);
+  }
+  if (res.status === 402) {
+    const why = (await res.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 160);
+    throw new SignInError(`${a.name}: your account needs a plan switched on before the key works (HTTP 402${why ? `: ${why}` : ""}). ${PRESETS[a.preset]?.planHelp ?? "Turn on the provider's free plan in its console."}`);
   }
   if (res.status === 429) throw new RateLimitError(`${a.name} hit its free-tier rate limit`);
   if (!res.ok) throw new Error(`${a.name} answered HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);

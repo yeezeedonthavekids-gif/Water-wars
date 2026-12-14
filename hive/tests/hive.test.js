@@ -25,6 +25,9 @@ const api = http.createServer((req, res) => {
     const { model, messages } = JSON.parse(body);
     if (model === "bad") return (res.statusCode = 500), res.end("{}");
     if (model === "limited") return (res.statusCode = 429), res.end("{}");
+    if (model === "big-paid") return (res.statusCode = 403), res.end('{"message":"This model is not available in your subscription tier","type":"tier_not_allowed"}');
+    if (model === "noplan") return (res.statusCode = 402), res.end('{"message":"You need a subscription to access this API.","type":"billing_no_api_budget_configured"}');
+    if (model === "badkey") return (res.statusCode = 401), res.end('{"message":"Unauthorized"}');
     if (messages.at(-1).content.includes("reusable SKILL")) {
       return res.end(JSON.stringify({ choices: [{ message: { content: '{"name": "Always add checkpoints", "applies_to": "builder", "when": "making obby stages", "rules": ["Put a checkpoint at the start of every stage"]}' } }] }));
     }
@@ -191,6 +194,22 @@ test("pasted keys are cleaned up (quotes, Bearer, NAME=, spaces)", () => {
     assert.equal(process.env.TEST_PASTE_KEY, "abc123", raw);
   }
   assert.match(fs.readFileSync(process.env.HIVE_ENV_FILE, "utf8"), /^TEST_PASTE_KEY=abc123$/m);
+});
+
+test("a model that isn't on the free plan steps down to one that is", async () => {
+  const { PRESETS } = A;
+  PRESETS.tiertest = { label: "Tier test", provider: "openai", fallbackModels: ["small-free"] };
+  const t = A.create("tiertest", { name: "Tiered", baseUrl: base, apiKeyEnv: "FAKE_KEY", model: "big-paid" });
+  assert.equal(await A.call(t, { prompt: "hi" }), "looks good (small-free)");
+  assert.equal(A.publicList().find((x) => x.id === t.id).activeModel, "small-free");
+  assert.equal(await A.call(t, { prompt: "again" }), "looks good (small-free)", "remembers the model that works");
+  A.update(t.id, { model: "noplan" });
+  await assert.rejects(A.call(t, { prompt: "hi" }), /needs a plan switched on/);
+  assert.equal(A.status(A.get(t.id)).state, "signin", "shown as needing setup, so backups cover");
+  A.update(t.id, { model: "badkey" });
+  await assert.rejects(A.call(t, { prompt: "hi" }), /key in FAKE_KEY was rejected \(HTTP 401/);
+  A.remove(t.id);
+  delete PRESETS.tiertest;
 });
 
 test("usage meter: counts requests and tokens, and rests AIs that hit limits", async () => {
