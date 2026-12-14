@@ -333,7 +333,7 @@ function track(pid) {
 // ---- Chat ------------------------------------------------------------------------
 /** Who a team-chat message is for: "all", a list of AI numbers, or @mentions in the text. Default Boss 1. */
 export function recipients(message, to) {
-  if (to === "all") return A.list().filter((a) => a.enabled && A.status(a).state !== "off");
+  if (to === "all") return A.list().filter((a) => a.enabled && A.isUsable(a)); // only those ready; no backup pile-up
   const nums = new Set([...(Array.isArray(to) ? to : []), ...[...String(message).matchAll(/@(\d+)/g)].map((m) => m[1])].map(Number));
   return nums.size ? [...nums].map((n) => A.byNum(n)).filter(Boolean) : [A.boss(1)].filter(Boolean);
 }
@@ -350,7 +350,8 @@ export async function chat(pid, message, { to } = {}) {
     await Promise.all(
       targets.map(async (a) => {
         try {
-          const { who: doer, text } = await runWithBackup(a, project, message, { signal: t.signal, from: "the user", audience });
+          // With "all", every ready AI is already answering, so a failure isn't handed to a backup.
+          const { who: doer, text } = to === "all" ? { who: a, text: await runAgent(a, project, message, { signal: t.signal, from: "the user", audience }) } : await runWithBackup(a, project, message, { signal: t.signal, from: "the user", audience });
           P.post(pid, { from: doer.num, kind: "msg", text });
         } catch (e) {
           P.post(pid, { from: a.num, kind: "error", text: e.message });

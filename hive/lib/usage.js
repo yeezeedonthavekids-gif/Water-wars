@@ -40,6 +40,12 @@ export function record(agentId, { ok = true, limited = false, tokensIn = 0, toke
   persist();
 }
 
+/** Rest an AI without counting a request (e.g. it shares a rate-limited key). */
+export function markLimited(agentId) {
+  state.limitedAt[agentId] = Date.now();
+  persist();
+}
+
 export const forDay = (agentId, day = today()) => ({ ...(state.days[day]?.[agentId] ?? blank()) });
 /** Rate-limited within the last hour? */
 export const recentlyLimited = (agentId) => Date.now() - (state.limitedAt[agentId] ?? 0) < 60 * 60_000;

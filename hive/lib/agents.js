@@ -261,19 +261,29 @@ export function saveKey(envName, value) {
 
 // ---- Status ----------------------------------------------------------------------
 const cmdCache = new Map();
+/**
+ * File names a command can have. On Windows only runnable endings count: npm installs
+ * "codex" (a shell script Windows can't start) next to "codex.cmd" (the one to use).
+ */
+export function commandNames(cmd, isWin = process.platform === "win32", pathext = process.env.PATHEXT) {
+  if (!isWin) return [cmd];
+  const exts = (pathext || ".COM;.EXE;.BAT;.CMD").toLowerCase().split(";").filter(Boolean);
+  const has = exts.some((e) => cmd.toLowerCase().endsWith(e));
+  return has ? [cmd] : exts.map((e) => cmd + e);
+}
+
 export function resolveCommand(cmd) {
   if (!cmd) return null;
   const hit = cmdCache.get(cmd);
   if (hit && Date.now() - hit.at < 30_000) return hit.path;
-  const isWin = process.platform === "win32";
-  const exts = isWin ? ["", ...(process.env.PATHEXT || ".EXE;.CMD;.BAT;.COM").toLowerCase().split(";")] : [""];
+  const names = commandNames(cmd);
   const explicit = path.isAbsolute(cmd) || /[\\/]/.test(cmd);
   const dirs = explicit ? [""] : (process.env.PATH || "").split(path.delimiter).filter(Boolean);
   if (!explicit) dirs.push(path.join(os.homedir(), ".local", "bin"), path.join(os.homedir(), ".claude", "local"));
   let found = null;
   outer: for (const d of dirs) {
-    for (const e of exts) {
-      const f = explicit ? cmd + e : path.join(d, cmd + e);
+    for (const n of names) {
+      const f = explicit ? n : path.join(d, n);
       try {
         if (fs.statSync(f).isFile()) {
           found = f;
@@ -339,6 +349,8 @@ export async function call(a, { system, prompt, cwd, signal }) {
   } catch (err) {
     if (signal?.aborted) throw new Error("cancelled");
     if (!(err instanceof SignInError)) track(false, "", err instanceof RateLimitError);
+    if (err instanceof RateLimitError && /openrouter\.ai/.test(a.baseUrl ?? ""))
+      for (const b of agents) if (b.id !== a.id && b.apiKeyEnv === a.apiKeyEnv && /openrouter\.ai/.test(b.baseUrl ?? "")) usage.markLimited(b.id);
     if (err instanceof SignInError) r.signin = err.message;
     r.lastError = String(err.message || err).slice(0, 300);
     emit("agent.status", { agent: a.id });
@@ -429,6 +441,24 @@ async function resolveModel(a, headers, signal) {
 const TIER_HINT = /tier|subscription|plan|not available|not allowed|no access|does not have access|not found|no endpoints/i;
 const BAD_KEY_HINT = /api[ _-]?key|unauthori[sz]ed|invalid.*(key|token)|authenticat/i;
 
+/** The readable part of a provider's error body (its "message"), not the whole JSON. */
+export function shortError(body) {
+  const t = String(body ?? "").trim();
+  try {
+    const j = JSON.parse(t);
+    const first = Array.isArray(j) ? j[0] : j;
+    const m = first?.error?.message ?? first?.message ?? first?.error ?? first?.detail;
+    if (typeof m === "string" && m) return m.slice(0, 200);
+  } catch {}
+  return t.replace(/\s+/g, " ").slice(0, 200);
+}
+const sleep = (ms, signal) =>
+  new Promise((res, rej) => {
+    const t = setTimeout(res, ms);
+    signal?.addEventListener("abort", () => (clearTimeout(t), rej(new Error("cancelled"))), { once: true });
+  });
+export const RETRY_DELAYS = [3000, 8000]; // busy servers (502/503/529) get two more tries
+
 async function callChat(a, system, prompt, signal) {
   const headers = { "Content-Type": "application/json" };
   if (a.apiKeyEnv) {
@@ -445,14 +475,19 @@ async function callChat(a, system, prompt, signal) {
   let res, model, notOnPlan = [];
   for (model of candidates) {
     r.model = model;
-    res = await fetch(a.baseUrl.replace(/\/+$/, "") + "/chat/completions", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ model, messages }),
-      signal: s,
-    });
+    for (let attempt = 0; ; attempt++) {
+      res = await fetch(a.baseUrl.replace(/\/+$/, "") + "/chat/completions", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ model, messages }),
+        signal: s,
+      });
+      if (![502, 503, 529].includes(res.status) || attempt >= RETRY_DELAYS.length) break;
+      await res.body?.cancel().catch(() => {});
+      await sleep(RETRY_DELAYS[attempt], s);
+    }
     if (![400, 403, 404].includes(res.status)) break;
-    const why = (await res.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 200);
+    const why = shortError(await res.text().catch(() => ""));
     if (TIER_HINT.test(why) && !BAD_KEY_HINT.test(why)) {
       notOnPlan.push(model);
       continue;
@@ -463,15 +498,16 @@ async function callChat(a, system, prompt, signal) {
   if (notOnPlan.length === candidates.length) throw new Error(`${a.name}: none of these models are on your plan: ${notOnPlan.join(", ")}. Pick another model in its Settings.`);
   if (res.ok && model !== first) r.tierModel = model;
   if (res.status === 401) {
-    const why = (await res.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 160);
+    const why = shortError(await res.text().catch(() => ""));
     throw new SignInError(`${a.name}: the key in ${a.apiKeyEnv || "(none)"} was rejected (HTTP 401${why ? `: ${why}` : ""}). New keys can take a few minutes to start working; otherwise paste a fresh key in Settings.`);
   }
   if (res.status === 402) {
-    const why = (await res.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 160);
+    const why = shortError(await res.text().catch(() => ""));
     throw new SignInError(`${a.name}: your account needs a plan switched on before the key works (HTTP 402${why ? `: ${why}` : ""}). ${PRESETS[a.preset]?.planHelp ?? "Turn on the provider's free plan in its console."}`);
   }
-  if (res.status === 429) throw new RateLimitError(`${a.name} hit its free-tier rate limit`);
-  if (!res.ok) throw new Error(`${a.name} answered HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  if (res.status === 429) throw new RateLimitError(`${a.name} hit its free-tier rate limit${/openrouter\.ai/.test(a.baseUrl) ? " (OpenRouter's free requests are one daily pool shared by every AI using your OpenRouter key)" : ""}`);
+  if ([502, 503, 529].includes(res.status)) throw new Error(`${a.name} is overloaded right now (${shortError(await res.text().catch(() => ""))}). It'll be tried again next time.`);
+  if (!res.ok) throw new Error(`${a.name} answered HTTP ${res.status}: ${shortError(await res.text().catch(() => ""))}`);
   const j = await res.json();
   if (j.usage) rt(a.id).lastUsage = { in: j.usage.prompt_tokens ?? 0, out: j.usage.completion_tokens ?? 0 };
   const text = j.choices?.[0]?.message?.content;

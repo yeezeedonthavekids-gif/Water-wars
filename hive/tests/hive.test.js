@@ -14,6 +14,7 @@ process.env.HIVE_DATA = tmp;
 process.env.HIVE_ENV_FILE = path.join(tmp, ".env");
 process.env.FAKE_KEY = "k";
 
+let busyHits = 0;
 const api = http.createServer((req, res) => {
   let body = "";
   req.on("data", (c) => (body += c));
@@ -24,6 +25,7 @@ const api = http.createServer((req, res) => {
     }
     const { model, messages } = JSON.parse(body);
     if (model === "bad") return (res.statusCode = 500), res.end("{}");
+    if (model === "busy" && !(busyHits = (busyHits || 0) + 1, busyHits > 1)) return (res.statusCode = 503), res.end('[{"error":{"code":503,"message":"This model is currently experiencing high demand.","status":"UNAVAILABLE"}}]');
     if (model === "limited") return (res.statusCode = 429), res.end("{}");
     if (model === "big-paid") return (res.statusCode = 403), res.end('{"message":"This model is not available in your subscription tier","type":"tier_not_allowed"}');
     if (model === "noplan") return (res.statusCode = 402), res.end('{"message":"You need a subscription to access this API.","type":"billing_no_api_budget_configured"}');
@@ -210,6 +212,22 @@ test("a model that isn't on the free plan steps down to one that is", async () =
   await assert.rejects(A.call(t, { prompt: "hi" }), /key in FAKE_KEY was rejected \(HTTP 401/);
   A.remove(t.id);
   delete PRESETS.tiertest;
+});
+
+test("Windows: npm's codex.cmd is used, never the bare 'codex' shell script", () => {
+  assert.deepEqual(A.commandNames("codex", true, ".COM;.EXE;.BAT;.CMD"), ["codex.com", "codex.exe", "codex.bat", "codex.cmd"]);
+  assert.deepEqual(A.commandNames("claude.exe", true, ".COM;.EXE;.BAT;.CMD"), ["claude.exe"]);
+  assert.deepEqual(A.commandNames("codex", false), ["codex"]);
+});
+
+test("busy servers are retried, and errors are short and readable", async () => {
+  A.RETRY_DELAYS.splice(0, 2, 5, 5);
+  const t = A.create("custom-api", { name: "Busy", provider: "openai", baseUrl: base, apiKeyEnv: "FAKE_KEY", model: "busy" });
+  assert.equal(await A.call(t, { prompt: "hi" }), "looks good (busy)");
+  A.remove(t.id);
+  assert.equal(A.shortError('[{"error":{"code":503,"message":"High demand.","status":"UNAVAILABLE"}}]'), "High demand.");
+  assert.equal(A.shortError('{"object":"error","message":"You need a subscription to access this API."}'), "You need a subscription to access this API.");
+  assert.equal(A.shortError("plain text"), "plain text");
 });
 
 test("usage meter: counts requests and tokens, and rests AIs that hit limits", async () => {
