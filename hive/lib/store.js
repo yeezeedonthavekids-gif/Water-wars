@@ -5,7 +5,11 @@ import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(here, "..");
-export const DATA_DIR = path.resolve(process.env.HIVE_DATA || path.join(ROOT, "data"));
+// Optional hive/.env with API keys (GROQ_API_KEY=..., GEMINI_API_KEY=..., …).
+try {
+  process.loadEnvFile(path.join(ROOT, ".env"));
+} catch {}
+export const DATA_DIR =path.resolve(process.env.HIVE_DATA || path.join(ROOT, "data"));
 // Point HIVE_VAULT at an existing Obsidian vault to share it with the bosses.
 export const VAULT_DIR = path.resolve(process.env.HIVE_VAULT || path.join(DATA_DIR, "main-brain"));
 export const INBOX_DIR = path.join(DATA_DIR, "inbox");
