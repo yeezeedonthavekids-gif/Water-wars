@@ -220,6 +220,49 @@ test("Windows: npm's codex.cmd is used, never the bare 'codex' shell script", ()
   assert.deepEqual(A.commandNames("codex", false), ["codex"]);
 });
 
+test("OpenCode: picks a free model from `opencode models` and passes it with --model", async () => {
+  const bin = path.join(tmp, "opencode");
+  fs.writeFileSync(bin, `#!/bin/sh
+if [ "$1" = "models" ]; then printf 'opencode/big-pickle\\nopencode/glm-5.3-flash-free\\nopencode/deepseek-v4.1-flash-free\\nanthropic/claude-paid\\n'; exit 0; fi
+line=$(cat | tail -n 1)
+printf '\\033[1mmodel=%s said: %s\\033[0m\\n' "$3" "$line"
+`);
+  fs.chmodSync(bin, 0o755);
+  assert.equal(A.pickModel(["a/x", "opencode/glm-free", "opencode/deepseek-free"], "deepseek,glm", "free"), "opencode/deepseek-free");
+  assert.equal(A.pickModel(["a/deepseek-paid", "opencode/big-pickle"], "deepseek", "free"), "opencode/big-pickle");
+  const oc = A.create("opencode", { name: "OC", command: bin, model: "auto:deepseek,glm!free" });
+  assert.deepEqual(oc.args, ["run", "--model", "{model}"]);
+  const out = await A.call(oc, { prompt: "hello there" });
+  assert.equal(out.trim(), "model=opencode/deepseek-v4.1-flash-free said: hello there");
+  A.remove(oc.id);
+});
+
+test("old teams move from OpenRouter to OpenCode and Mistral leaves (once)", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hive-mig-"));
+  const old = [
+    { id: "b1", num: 1, boss: 1, name: "Claude Code", preset: "claude-code", provider: "cli", command: "claude", args: [] },
+    { id: "d", num: 3, name: "DeepSeek", preset: "openrouter", provider: "openai", baseUrl: "https://openrouter.ai/api/v1", apiKeyEnv: "OPENROUTER_API_KEY", model: "auto:deepseek!free", dailyLimit: 50 },
+    { id: "m", num: 5, name: "Mistral", preset: "openrouter", provider: "openai", model: "auto:mistral!free" },
+    { id: "m2", num: 6, name: "Old Mistral", preset: "mistral", provider: "openai", model: "mistral-medium-latest" },
+    { id: "o", num: 10, name: "OpenRouter", preset: "openrouter", provider: "openai", model: "auto:gpt-oss!free", backup: true },
+  ];
+  fs.writeFileSync(path.join(dir, "agents.json"), JSON.stringify(old));
+  const run = () => JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", `const A = await import(${JSON.stringify(path.join(here, "../lib/agents.js"))}); console.log(JSON.stringify(A.list()))`], { env: { ...process.env, HIVE_DATA: dir, HIVE_ENV_FILE: path.join(dir, ".env") } }).toString().trim().split("\n").at(-1));
+  const after = run();
+  assert.deepEqual(after.map((a) => a.name), ["Claude Code", "DeepSeek", "OpenCode"]);
+  const ds = after.find((a) => a.name === "DeepSeek");
+  assert.equal(ds.preset, "opencode");
+  assert.equal(ds.provider, "cli");
+  assert.equal(ds.model, "auto:deepseek,big-pickle,glm!free");
+  assert.equal(ds.dailyLimit, 0);
+  // A Mistral added again later is left alone.
+  const list = JSON.parse(fs.readFileSync(path.join(dir, "agents.json"), "utf8"));
+  list.push({ id: "m3", num: 7, name: "Mistral again", preset: "custom-api", provider: "openai", model: "x" });
+  fs.writeFileSync(path.join(dir, "agents.json"), JSON.stringify(list));
+  assert.equal(run().length, 4);
+});
+
 test("busy servers are retried, and errors are short and readable", async () => {
   A.RETRY_DELAYS.splice(0, 2, 5, 5);
   const t = A.create("custom-api", { name: "Busy", provider: "openai", baseUrl: base, apiKeyEnv: "FAKE_KEY", model: "busy" });

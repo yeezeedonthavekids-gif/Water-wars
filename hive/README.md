@@ -2,18 +2,18 @@
 
 A local app where a team of AIs works together on your projects. Two **bosses** lead
 (Boss 1 **Claude Code** and Boss 2 **Codex**, using your subscriptions) and a crew of
-**free AIs** helps: DeepSeek, Qwen, Mistral, Gemini, Groq, Gemini CLI, plus backups.
+**free AIs** helps: DeepSeek and GLM (through OpenCode, no key), Gemini, Groq, Gemini CLI, plus backups.
 Everyone shares one **Main Brain** (an Obsidian vault) and one **Mini Brain**
 (short-term memory), and **plugins** like Blender give them extra tools.
 
 ```
-            ⬡3 DeepSeek   ⬡4 Qwen (tester)   ⬡5 Mistral (reviewer)
-                     ╲         │          ╱
-   ⬡6 Gemini ─── ⬢ 1 Claude Code (Boss 1) ── plans, splits work, checks quality
+            ⬡3 DeepSeek   ⬡4 GLM Coder (tester)
+                     ╲         │
+   ⬡5 Gemini ─── ⬢ 1 Claude Code (Boss 1) ── plans, splits work, checks quality
                            ║
-   ⬡7 Groq ───── ⬢ 2 Codex (Boss 2) ──────── builds, leads the builders
+   ⬡6 Groq ───── ⬢ 2 Codex (Boss 2) ──────── builds, leads the builders
                      ╱         │          ╲
-            ⬡8 Gemini CLI   ⬡9 Pollinations   ⬡10 OpenRouter   (dashed = backups)
+            ⬡7 Gemini CLI   ⬡8 Pollinations   ⬡9 OpenCode   (dashed = backups)
 ```
 
 ## Get the app (Windows .exe)
@@ -35,10 +35,13 @@ You still need step 2 below (Claude Code and Codex installed and logged in) for 
    ```bash
    npm i -g @anthropic-ai/claude-code   # then run `claude` once and log in
    npm i -g @openai/codex               # then run `codex login`
+   npm i -g opencode-ai                 # OpenCode: free models, no key or login
    ```
+   On Windows PowerShell, type `npm.cmd` instead of `npm`.
 3. Get free keys for the helpers (each takes about a minute) and paste them into the app
    (click an AI → **Paste key**), or copy `.env.example` to `.env` and fill it in:
-   OpenRouter (also powers the free Mistral and DeepSeek hexagons), Gemini, Groq. Optional: `npm i -g @google/gemini-cli` and run `gemini` to log in.
+   Gemini, Groq. (DeepSeek, GLM Coder and the OpenCode backup run through OpenCode's free
+   models, which need no key; `opencode models` lists them.) Optional: `npm i -g @google/gemini-cli` and run `gemini` to log in.
 4. Start it:
    ```bash
    cd hive
@@ -61,7 +64,7 @@ Free tiers have daily limits. When one runs out, a **backup** takes over automat
 - **Team chat** is shared by every AI. Pick who answers with **To:** (one AI, several, or
   **All**) so the others aren't interrupted. Default: Boss 1. `@3` in a message works too.
 - **Side chats**: when an AI needs to clarify something or share a thought, it messages a
-  teammate privately (e.g. Mistral asks Groq). Read every side chat in the **Side chats**
+  teammate privately (e.g. DeepSeek asks Groq). Read every side chat in the **Side chats**
   tab and **comment**; both AIs see your comment and one replies.
 - **Huddle** tab: a group chat where the AIs talk to **each other**. Give a topic, pick who
   joins and how many rounds; they take turns building on each other's ideas, then Boss 1
@@ -70,7 +73,7 @@ Free tiers have daily limits. When one runs out, a **backup** takes over automat
   a small bar for how much of its daily usage it has used.
 - **Usage meter** (top bar): requests and tokens today. Click it for every AI's usage, its
   daily limit and the last 7 days. Set a **daily request limit** per AI in its Settings
-  (OpenRouter free models default to 50). An AI that reaches its limit, or gets
+  (0 = no limit). An AI that reaches its limit, or gets
   rate-limited by its provider, rests (pink dot) and backups cover for it. Claude Code and
   Codex don't report tokens, so theirs are estimates.
 - **⚡ Assign jobs**: the bosses give every AI exactly one job for the project (also done

@@ -385,7 +385,7 @@ function refreshDrawerHead() {
     d.style.setProperty("--c", "#b48cff");
     $("#dvNum").textContent = "+";
     $("#dvName").textContent = "Add an AI to the hive";
-    $("#dvStatus").textContent = "Free picks: OpenRouter free models, Mistral, Gemini, Groq, Cerebras, Pollinations, Ollama, Gemini CLI, Qwen Code.";
+    $("#dvStatus").textContent = "Free picks: OpenCode (no key), Gemini, Groq, Cerebras, Pollinations, Ollama, Gemini CLI, Qwen Code.";
     d.classList.remove("working");
     return;
   }
@@ -447,7 +447,7 @@ function fillFromPreset(key, keepIdentity) {
   f.elements.command.value = p.command ?? "";
   f.elements.args.value = (p.args ?? []).join("\n");
   f.elements.baseUrl.value = p.baseUrl ?? "";
-  f.elements.model.value = p.provider === "openai" ? p.model ?? "" : "";
+  f.elements.model.value = p.provider !== "claude" ? p.model ?? "" : "";
   f.elements.claudeModel.value = p.provider === "claude" ? p.model ?? "claude-opus-5-5" : "";
   f.elements.apiKeyEnv.value = p.apiKeyEnv ?? "";
   if (!keepIdentity) f.elements.dailyLimit.value = p.dailyLimit || "";
@@ -460,8 +460,8 @@ function fillAgentForm(a) {
   f.elements.preset.innerHTML = Object.entries(presets).map(([k, p]) => `<option value="${k}">${esc(p.label)}</option>`).join("");
   $("#agKey").value = "";
   if (!a) {
-    f.elements.preset.value = "openrouter";
-    fillFromPreset("openrouter");
+    f.elements.preset.value = "opencode";
+    fillFromPreset("opencode");
     f.elements.role.value = "Builder";
     f.elements.lead.value = "2";
     f.elements.color.value = "#8fb3ff";
@@ -469,14 +469,14 @@ function fillAgentForm(a) {
     f.elements.backup.checked = false;
     f.elements.autopilot.checked = false;
     f.elements.effort.value = "medium";
-    f.elements.dailyLimit.value = presets.openrouter?.dailyLimit ?? "";
+    f.elements.dailyLimit.value = presets.opencode?.dailyLimit ?? "";
     $("#agUsage").textContent = "";
   } else {
     f.elements.preset.value = a.preset in presets ? a.preset : a.provider === "cli" ? "custom-cli" : "custom-api";
     fillFromPreset(f.elements.preset.value, true);
     for (const k of ["name", "role", "command", "baseUrl", "apiKeyEnv", "color", "effort"]) f.elements[k].value = a[k] ?? "";
     f.elements.args.value = (a.args ?? []).join("\n");
-    f.elements.model.value = a.provider === "openai" ? a.model : "";
+    f.elements.model.value = a.provider !== "claude" ? a.model ?? "" : "";
     f.elements.claudeModel.value = a.provider === "claude" ? a.model : "";
     f.elements.lead.value = String(a.lead || 1);
     f.elements.enabled.checked = a.enabled;

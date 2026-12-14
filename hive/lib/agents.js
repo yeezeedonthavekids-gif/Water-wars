@@ -1,7 +1,7 @@
 // AGENTS: every AI in the hive. Three kinds of provider:
 //  - "cli":    a coding agent installed on this computer that signs in with your
 //              subscription (Claude Code, Codex, Gemini CLI, Qwen Code…). No API key.
-//  - "openai": any OpenAI-compatible chat API (OpenRouter free models, Mistral,
+//  - "openai": any OpenAI-compatible chat API (OpenRouter free models,
 //              Gemini, Groq, Pollinations, Ollama…). Keys live in hive/.env.
 //  - "claude": the paid Claude API (optional).
 import fs from "node:fs";
@@ -46,6 +46,16 @@ export const PRESETS = {
     help: "Install Gemini CLI (npm i -g @google/gemini-cli), run `gemini` once and log in with Google.",
     link: "https://github.com/google-gemini/gemini-cli",
   },
+  opencode: {
+    label: "OpenCode (free models, no key)",
+    provider: "cli",
+    command: "opencode",
+    args: ["run", "--model", "{model}"],
+    // auto:… picks the first free OpenCode model matching a name; free ones end in "-free".
+    model: "auto:deepseek,glm,big-pickle!free",
+    help: "Install OpenCode (npm.cmd i -g opencode-ai on Windows, npm i -g opencode-ai elsewhere). Its free models need no account or key. See them with: opencode models",
+    link: "https://opencode.ai/docs/",
+  },
   "qwen-code": {
     label: "Qwen Code (free with a Qwen account)",
     provider: "cli",
@@ -63,18 +73,6 @@ export const PRESETS = {
     dailyLimit: 50,
     help: "Make a free account and key at openrouter.ai/keys. Free models (ending in :free) cost nothing but have daily limits.",
     link: "https://openrouter.ai/keys",
-  },
-  mistral: {
-    label: "Mistral (direct API, may need pay-as-you-go)",
-    provider: "openai",
-    baseUrl: "https://api.mistral.ai/v1",
-    apiKeyEnv: "MISTRAL_API_KEY",
-    model: "mistral-medium-latest",
-    // The free Experiment plan doesn't include every model; Hive steps down until one works.
-    fallbackModels: ["mistral-small-latest", "open-mistral-nemo", "ministral-8b-latest"],
-    planHelp: "Mistral's Free plan now needs \"API pay-as-you-go\" turned on (Admin → Subscription) before keys work, which bills per use. To stay free, switch this AI to \"OpenRouter free models\" with the model auto:mistral!free.",
-    help: "Create a key at console.mistral.ai under API Keys (not Codestral). On Mistral's Free plan the API also needs pay-as-you-go turned on (paid per use). For free Mistral models, use \"OpenRouter free models\" with the model auto:mistral!free instead.",
-    link: "https://console.mistral.ai/api-keys",
   },
   gemini: {
     label: "Gemini API (free tier)",
@@ -136,14 +134,13 @@ export const PRESETS = {
 const SEED = [
   { boss: 1, name: "Claude Code", role: "Chief Architect", preset: "claude-code", color: "#f5b301" },
   { boss: 2, name: "Codex", role: "Lead Builder", preset: "codex", color: "#5bd1a8" },
-  { name: "DeepSeek", role: "Builder", preset: "openrouter", model: "auto:deepseek-v4.1-flash,deepseek-v4,deepseek!free", lead: 2, color: "#5b8cff" },
-  { name: "Qwen Coder", role: "Tester", preset: "openrouter", model: "auto:qwen3-coder,qwen3,qwen!free", lead: 2, color: "#b388ff" },
-  { name: "Mistral", role: "Reviewer", preset: "openrouter", model: "auto:mistral!free", lead: 1, color: "#ff8a3d" }, // Mistral's own API now needs pay-as-you-go
+  { name: "DeepSeek", role: "Builder", preset: "opencode", model: "auto:deepseek-v4.1-flash,deepseek!free", lead: 2, color: "#5b8cff" },
+  { name: "GLM Coder", role: "Tester", preset: "opencode", model: "auto:glm,qwen!free", lead: 2, color: "#b388ff" },
   { name: "Gemini Flash", role: "Researcher", preset: "gemini", lead: 1, color: "#4fc3f7" },
   { name: "Groq", role: "Critic", preset: "groq", lead: 1, color: "#ff5fa2" },
   { name: "Gemini CLI", role: "Side helper", preset: "gemini-cli", lead: 2, color: "#7ee081" },
   { name: "Pollinations", role: "Backup", preset: "pollinations", backup: true, lead: 1, color: "#c0a676" },
-  { name: "OpenRouter", role: "Backup", preset: "openrouter", model: "auto:gpt-oss,mistral,llama,gemma!free", backup: true, lead: 2, color: "#9aa4b2" },
+  { name: "OpenCode", role: "Backup", preset: "opencode", model: "auto:big-pickle,nemotron,mimo,glm!free", backup: true, lead: 2, color: "#9aa4b2" },
 ];
 
 function fromPreset(presetKey, extra = {}) {
@@ -176,6 +173,24 @@ let agents = readJSON(FILE, null);
 if (!agents) {
   agents = SEED.map((s, i) => fromPreset(s.preset, { ...s, num: i + 1 }));
   writeJSON(FILE, agents);
+}
+// One-time update of teams saved by older versions: OpenRouter AIs move to OpenCode's free
+// models (no key, no shared 50-a-day pool) and Mistral leaves (its API now needs payment).
+{
+  const done = readJSON("migrations.json", {});
+  if (!done.opencode) {
+    const before = agents.length;
+    agents = agents.filter((a) => a.boss || !(a.preset === "mistral" || /mistral/i.test(a.name)));
+    for (const a of agents) {
+      if (a.preset !== "openrouter") continue;
+      const words = a.model.startsWith("auto:") ? a.model.slice(5).split("!")[0] : "";
+      const op = PRESETS.opencode;
+      Object.assign(a, { preset: "opencode", provider: "cli", command: op.command, args: [...op.args], baseUrl: "", apiKeyEnv: "", dailyLimit: 0, model: `auto:${words ? words + "," : ""}big-pickle,glm!free` });
+      if (/^openrouter$/i.test(a.name)) a.name = "OpenCode";
+    }
+    writeJSON(FILE, agents);
+    writeJSON("migrations.json", { ...done, opencode: new Date().toISOString(), removed: before - agents.length });
+  }
 }
 // AIs saved by older versions get the newer settings' defaults.
 for (const a of agents) a.dailyLimit ??= PRESETS[a.preset]?.dailyLimit ?? 0;
@@ -360,15 +375,52 @@ export async function call(a, { system, prompt, cwd, signal }) {
 
 const AUTH_HINT = /not logged in|log ?in|sign ?in|unauthori[sz]ed|authenticat|api key|credential|expired/i;
 
-function callCli(a, prompt, cwd, signal) {
+/** For CLI AIs that take --model (OpenCode): resolve "auto:a,b!free" from the CLI's own model list. */
+const cliModelCache = new Map();
+async function cliModel(a, exe) {
+  if (!a.model?.startsWith("auto:")) return a.model || "";
+  const hit = cliModelCache.get(a.model + exe);
+  if (hit && Date.now() - hit.at < 6 * 3600_000) return hit.model;
+  const isWin = process.platform === "win32";
+  const listing = await new Promise((resolve) =>
+    execFile(exe, ["models"], { timeout: 60_000, windowsHide: true, shell: isWin && /\.(cmd|bat)$/i.test(exe), maxBuffer: 8 << 20 }, (err, stdout) => resolve(err ? "" : String(stdout))),
+  );
+  const [prefPart, flag] = a.model.slice(5).split("!");
+  const chosen = pickModel(listing.split(/\r?\n/).map((l) => l.trim()).filter((l) => /^[\w.-]+\/[\w.:/-]+$/.test(l)), prefPart, flag);
+  if (!chosen) return ""; // let the CLI use its own default
+  cliModelCache.set(a.model + exe, { model: chosen, at: Date.now() });
+  return chosen;
+}
+/** First model matching the preferences in order; "free" keeps only free ones (…-free, …:free, big-pickle). */
+export function pickModel(ids, prefPart = "", flag = "") {
+  let list = ids;
+  if (flag === "free") list = list.filter((m) => /[-:]free$/i.test(m) || /big-pickle/i.test(m));
+  for (const p of prefPart.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean)) {
+    const m = list.find((id) => id.toLowerCase().includes(p));
+    if (m) return m;
+  }
+  return list[0] ?? null;
+}
+const ANSI = /\x1b\[[0-9;?]*[ -\/]*[@-~]/g;
+
+async function callCli(a, prompt, cwd, signal) {
   const exe = resolveCommand(a.command);
   if (!exe) throw new SignInError(`"${a.command}" isn't installed. ${PRESETS[a.preset]?.help ?? ""}`);
+  const usesModel = a.args.some((x) => x.includes("{model}"));
+  const model = usesModel ? await cliModel(a, exe) : "";
+  if (usesModel) rt(a.id).model = model || "default";
   const outFile = path.join(os.tmpdir(), `hive-${a.id}-${Date.now()}.txt`);
   const promptInArgs = a.args.some((x) => x.includes("{prompt}"));
   const isWin = process.platform === "win32";
   const flatPrompt = isWin ? prompt.replace(/\s*\n\s*/g, " ").replace(/"/g, "'") : prompt;
-  const args = a.args.map((x) =>
-    x.replaceAll("{outFile}", outFile).replaceAll("{vault}", VAULT_DIR).replaceAll("{project}", cwd).replaceAll("{prompt}", flatPrompt),
+  let argList = [...a.args];
+  if (usesModel && !model) {
+    // No model resolved: drop "--model {model}" and let the CLI choose its default.
+    const i = argList.findIndex((x) => x.includes("{model}"));
+    argList.splice(i > 0 && /^-/.test(argList[i - 1]) ? i - 1 : i, i > 0 && /^-/.test(argList[i - 1]) ? 2 : 1);
+  }
+  const args = argList.map((x) =>
+    x.replaceAll("{model}", model).replaceAll("{outFile}", outFile).replaceAll("{vault}", VAULT_DIR).replaceAll("{project}", cwd).replaceAll("{prompt}", flatPrompt),
   );
   const needsShell = isWin && /\.(cmd|bat)$/i.test(exe);
   return new Promise((resolve, reject) => {
@@ -405,6 +457,7 @@ function callCli(a, prompt, cwd, signal) {
           fs.rmSync(outFile, { force: true });
         }
       } catch {}
+      text = text.replace(ANSI, "");
       if (code === 0 && text.trim()) return resolve(text);
       const detail = (err.trim() || out.trim()).split("\n").slice(-6).join("\n").slice(-600);
       if (AUTH_HINT.test(detail)) return reject(new SignInError(`${a.name} needs you to sign in: ${PRESETS[a.preset]?.help ?? detail}`));

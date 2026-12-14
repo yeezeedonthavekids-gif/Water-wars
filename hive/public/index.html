@@ -269,8 +269,10 @@
         </div>
         <div data-for="openai">
           <label>API address <input name="baseUrl" placeholder="https://…/v1" /></label>
-          <label>Model <input name="model" /></label>
-          <p class="hint"><code>auto:deepseek,qwen!free</code> picks the newest model matching the first name it finds; <code>!free</code> means only free models.</p>
+        </div>
+        <div data-for="openai cli">
+          <label>Model <input name="model" placeholder="leave empty for the default" /></label>
+          <p class="hint"><code>auto:deepseek,glm!free</code> picks the first model matching a name, in that order; <code>!free</code> means only free models. Command-line AIs use it where an argument has <code>{model}</code>.</p>
         </div>
         <div data-for="openai claude" class="grid2">
           <label>Key name <input name="apiKeyEnv" placeholder="GROQ_API_KEY" /></label>
@@ -286,7 +288,7 @@
           <label>Colour <input name="color" type="color" /></label>
         </div>
         <label>Daily request limit <input name="dailyLimit" type="number" min="0" step="1" placeholder="0 = no limit" /></label>
-        <p class="hint">When an AI reaches its limit (or the provider says it's rate-limited), it rests and backups cover for it. Free tiers have daily caps, e.g. OpenRouter free models allow about 50 requests a day.</p>
+        <p class="hint">When an AI reaches its limit (or the provider says it's rate-limited), it rests and backups cover for it. Free tiers have daily caps, e.g. Gemini's and Groq's free keys. OpenCode's free models need no key.</p>
         <div id="agUsage" class="ag-usage"></div>
         <label class="check"><input type="checkbox" name="enabled" /> On</label>
         <label class="check" data-worker><input type="checkbox" name="backup" /> Backup (takes over when someone fails)</label>
