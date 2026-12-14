@@ -241,7 +241,12 @@ export function remove(agentId) {
 /** Save an API key into hive/.env (never sent back to the browser). */
 export function saveKey(envName, value) {
   if (!/^[A-Z][A-Z0-9_]*$/.test(envName)) throw new Error("invalid key name");
-  const v = String(value).trim().replace(/[\r\n]/g, "");
+  // Forgive common paste mistakes: spaces, line breaks, quotes, "Bearer ", or "NAME=" in front.
+  const v = String(value)
+    .replace(/[\r\n\s]/g, "")
+    .replace(new RegExp(`^${envName}=`), "")
+    .replace(/^bearer/i, "")
+    .replace(/^["'`]+|["'`]+$/g, "");
   let lines = fs.existsSync(ENV_FILE) ? fs.readFileSync(ENV_FILE, "utf8").split(/\r?\n/) : [];
   lines = lines.filter((l) => !l.startsWith(envName + "="));
   lines.push(`${envName}=${v}`);
@@ -435,7 +440,10 @@ async function callChat(a, system, prompt, signal) {
     body: JSON.stringify({ model, messages }),
     signal: s,
   });
-  if (res.status === 401 || res.status === 403) throw new SignInError(`${a.name}: the key in ${a.apiKeyEnv || "(none)"} was rejected.`);
+  if (res.status === 401 || res.status === 403) {
+    const why = (await res.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 160);
+    throw new SignInError(`${a.name}: the key in ${a.apiKeyEnv || "(none)"} was rejected (HTTP ${res.status}${why ? `: ${why}` : ""}). New keys can take a few minutes to start working; otherwise paste a fresh key in Settings.`);
+  }
   if (res.status === 429) throw new RateLimitError(`${a.name} hit its free-tier rate limit`);
   if (!res.ok) throw new Error(`${a.name} answered HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
   const j = await res.json();

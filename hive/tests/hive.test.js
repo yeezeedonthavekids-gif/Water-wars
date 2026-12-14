@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "hive-test-"));
 process.env.HIVE_DATA = tmp;
+process.env.HIVE_ENV_FILE = path.join(tmp, ".env");
 process.env.FAKE_KEY = "k";
 
 const api = http.createServer((req, res) => {
@@ -182,6 +183,14 @@ test("huddle: the picked AIs talk to each other in turns, then Boss 1 sums it up
   assert.equal(log[2].text, "looks good (good)");
   assert.match(P.chat(pid).at(-1).text, /^🗣 Huddle recap \(How hard should stage 3 be\?\)/);
   assert.match(hive.buildPrompt(A.byNum(3), P.get(pid), "x", { thread: "huddle" }), /THE HUDDLE[\s\S]*How hard should stage 3 be/);
+});
+
+test("pasted keys are cleaned up (quotes, Bearer, NAME=, spaces)", () => {
+  for (const raw of [' "abc123" ', "Bearer abc123", "TEST_PASTE_KEY=abc123", "abc\n123"]) {
+    A.saveKey("TEST_PASTE_KEY", raw);
+    assert.equal(process.env.TEST_PASTE_KEY, "abc123", raw);
+  }
+  assert.match(fs.readFileSync(process.env.HIVE_ENV_FILE, "utf8"), /^TEST_PASTE_KEY=abc123$/m);
 });
 
 test("usage meter: counts requests and tokens, and rests AIs that hit limits", async () => {
