@@ -12,7 +12,7 @@ function makeProject({ name, goal = "", dir = "", mode = "build" }) {
   const slug = String(name || "project").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "project";
   const folder = dir ? path.resolve(dir) : path.join(DATA_DIR, "projects", `${slug}-${pid.slice(-4)}`);
   fs.mkdirSync(folder, { recursive: true });
-  return { id: pid, name: name || "Untitled", goal, mode, dir: folder, roadmap: { tasks: [], state: "idle", pauseAfter: false } };
+  return { id: pid, name: name || "Untitled", goal, mode, dir: folder, jobs: {}, roadmap: { tasks: [], state: "idle", pauseAfter: false } };
 }
 
 let state = readJSON(FILE, null);
@@ -65,28 +65,52 @@ export function remove(pid) {
   emit("projects.change");
 }
 
-// ---- Chat
+// ---- Chat threads: "team" is the shared chat; "dm-<agentId>" is a private chat with one AI.
 const chats = new Map();
-export function chat(pid) {
-  if (!chats.has(pid)) chats.set(pid, readJSON(`chat/${pid}.json`, []));
-  return chats.get(pid);
+const chatFile = (pid, thread) => (thread === "team" ? `chat/${pid}.json` : `chat/${pid}-${thread}.json`);
+const safeThread = (t) => (/^(team|dm-[\w-]+)$/.test(t || "team") ? t || "team" : "team");
+
+export function chat(pid, thread = "team") {
+  thread = safeThread(thread);
+  const k = `${pid}|${thread}`;
+  if (!chats.has(k)) chats.set(k, readJSON(chatFile(pid, thread), []));
+  return chats.get(k);
 }
 
-/** entry: { from: "you" | "hive" | agentNum, to?, kind: "msg"|"delegate"|"system"|"error", text } */
-export function post(pid, entry) {
-  const log = chat(pid);
+/** entry: { from: "you" | "hive" | agentNum, to?, kind: "msg"|"delegate"|"system"|"error"|"skill", text } */
+export function post(pid, entry, thread = "team") {
+  thread = safeThread(thread);
+  const log = chat(pid, thread);
   const e = { id: id("c"), at: new Date().toISOString(), kind: "msg", ...entry };
   log.push(e);
   if (log.length > CHAT_MAX) log.splice(0, log.length - CHAT_MAX);
-  writeJSON(`chat/${pid}.json`, log);
-  emit("chat.add", { project: pid, entry: e });
+  writeJSON(chatFile(pid, thread), log);
+  emit("chat.add", { project: pid, thread, entry: e });
   return e;
 }
 
-export function clearChat(pid) {
-  chats.set(pid, []);
-  writeJSON(`chat/${pid}.json`, []);
-  emit("chat.clear", { project: pid });
+export function findEntry(pid, thread, entryId) {
+  return chat(pid, thread).find((e) => e.id === entryId);
+}
+
+export function clearChat(pid, thread = "team") {
+  thread = safeThread(thread);
+  chats.set(`${pid}|${thread}`, []);
+  writeJSON(chatFile(pid, thread), []);
+  emit("chat.clear", { project: pid, thread });
+}
+
+// ---- Jobs: the bosses give every AI exactly one job per project.
+export function setJobs(pid, jobs) {
+  const p = get(pid);
+  p.jobs = {};
+  for (const [num, job] of Object.entries(jobs || {})) {
+    const n = String(num).replace(/^@/, "");
+    if (/^\d+$/.test(n) && String(job).trim()) p.jobs[n] = String(job).trim().slice(0, 200);
+  }
+  save();
+  emit("projects.change");
+  return p.jobs;
 }
 
 // ---- Roadmap

@@ -8,7 +8,7 @@ process.stdin.on("end", () => {
   const block = (o) => "```hive\n" + JSON.stringify(o) + "\n```";
   if (role === "boss1") {
     if (prompt.includes("Draft a plan")) return say("1. Make the map\n2. Add a finish line");
-    if (prompt.includes("Finalize the roadmap")) return say("Final plan.\n" + block({ roadmap: ["Make the map", "Add a finish line"] }));
+    if (prompt.includes("Finalize the roadmap")) return say("Final plan.\n" + block({ roadmap: ["Make the map", "Add a finish line"], jobs: { 2: "Build every stage", 3: "Keep the vault notes up to date", 4: "Playtest each stage" } }));
     if (prompt.includes("ROADMAP TASK") && !prompt.includes("RESULTS:"))
       return say("Delegating.\n" + block({ delegate: [{ to: 2, task: "build it" }, { to: 3, task: "review it" }, { to: 4, task: "test it" }], note: [{ path: "Projects/Obby", content: "progress", mode: "append" }] }));
     if (prompt.includes("RESULTS:")) return say(`Task finished with ${prompt.split("Reply from").length - 1} replies.`);

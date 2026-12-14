@@ -1,6 +1,7 @@
 // Hive server: serves the UI and a small JSON API. Binds to localhost only,
 // because plugins can run programs on this machine.
 import http from "node:http";
+import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 import path from "node:path";
 import { ROOT, VAULT_DIR, DATA_DIR } from "./lib/store.js";
@@ -12,11 +13,12 @@ import * as plugins from "./lib/plugins.js";
 import * as A from "./lib/agents.js";
 import * as P from "./lib/projects.js";
 import * as hive from "./lib/hive.js";
+import * as skills from "./lib/skills.js";
 
 const PORT = Number(process.env.PORT || 4321);
 const HOST = process.env.HIVE_HOST || "127.0.0.1";
 const PUBLIC = path.join(ROOT, "public");
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml" };
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon" };
 
 const routes = [];
 const route = (method, pattern, handler) => {
@@ -38,8 +40,18 @@ route("POST", "/api/projects", ({ body }) => P.create(body));
 route("PATCH", "/api/projects/:id", ({ params, body }) => P.update(params.id, body));
 route("DELETE", "/api/projects/:id", ({ params }) => (P.remove(params.id), { ok: true }));
 route("POST", "/api/projects/:id/select", ({ params }) => (P.select(params.id), { ok: true }));
-route("GET", "/api/projects/:id/chat", ({ params }) => P.chat(params.id));
-route("POST", "/api/projects/:id/chat/clear", ({ params }) => (P.clearChat(params.id), { ok: true }));
+route("GET", "/api/projects/:id/chat", ({ params, query }) => P.chat(params.id, query.get("thread") || "team"));
+route("POST", "/api/projects/:id/chat/clear", ({ params, body }) => (P.clearChat(params.id, body.thread || "team"), { ok: true }));
+route("POST", "/api/projects/:id/dm/:agent", ({ params, body }) => (hive.dm(params.id, params.agent, String(body.message || "")), { queued: true }));
+route("POST", "/api/projects/:id/critique", ({ params, body }) => (hive.critique(params.id, { thread: body.thread, entryId: body.entryId, text: String(body.text || "") }).catch(() => {}), { queued: true }));
+route("POST", "/api/projects/:id/assign-jobs", ({ params }) => (hive.assignJobs(params.id), { queued: true }));
+route("PUT", "/api/projects/:id/jobs", ({ params, body }) => P.setJobs(params.id, body.jobs || {}));
+
+// ---- Skills (shared know-how, learned from critiques)
+route("GET", "/api/skills", () => skills.list());
+route("POST", "/api/skills", ({ body }) => skills.save({ name: body.name, appliesTo: body.appliesTo || "all", body: body.body || "", path: body.path }));
+route("POST", "/api/skills/enabled", ({ body }) => (skills.setEnabled(body.path, !!body.enabled), { ok: true }));
+route("DELETE", "/api/skills", ({ query }) => (skills.remove(query.get("path")), { ok: true }));
 // Fire and forget: progress streams over /api/events.
 route("POST", "/api/projects/:id/chat", ({ params, body }) => (hive.chat(params.id, String(body.message || "")), { queued: true }));
 route("POST", "/api/projects/:id/build", ({ params, body }) => (hive.discussAndBuild(params.id, String(body.message || "")), { queued: true }));
@@ -71,6 +83,7 @@ route("POST", "/api/mini/clear", () => (mini.clearMini(), { ok: true }));
 route("GET", "/api/inbox", () => inbox.listInbox());
 route("POST", "/api/inbox", ({ body }) => {
   const item = inbox.addItem(body);
+  hive.captureInbox(item);
   if (body.processNow) hive.processItem(item.id, body.assignedTo);
   return item;
 });
@@ -138,16 +151,32 @@ function readBody(req) {
   });
 }
 
-for (const sig of ["SIGINT", "SIGTERM"]) {
-  process.on(sig, () => {
-    hive.stopAll(); // don't leave Claude Code / Codex running after Hive closes
-    setTimeout(() => process.exit(0), 300);
+/** Start the server. The desktop app calls this with port 0 (any free port). */
+export function startServer({ port = PORT, host = HOST } = {}) {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, host, () => {
+      plugins.connectAll();
+      resolve({ port: server.address().port, host });
+    });
   });
 }
 
-server.listen(PORT, HOST, () => {
-  console.log(`🐝 Hive is buzzing at http://${HOST === "0.0.0.0" ? "localhost" : HOST}:${PORT}`);
-  console.log(`   Main Brain vault: ${VAULT_DIR}`);
-  console.log(`   Data folder:      ${DATA_DIR}`);
-  plugins.connectAll();
-});
+export function stopAll() {
+  hive.stopAll();
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  for (const sig of ["SIGINT", "SIGTERM"]) {
+    process.on(sig, () => {
+      hive.stopAll(); // don't leave Claude Code / Codex running after Hive closes
+      setTimeout(() => process.exit(0), 300);
+    });
+  }
+  startServer().then(({ port, host }) => {
+    console.log(`🐝 Hive is buzzing at http://${host === "0.0.0.0" ? "localhost" : host}:${port}`);
+    console.log(`   Main Brain vault: ${VAULT_DIR}`);
+    console.log(`   Data folder:      ${DATA_DIR}`);
+  });
+}

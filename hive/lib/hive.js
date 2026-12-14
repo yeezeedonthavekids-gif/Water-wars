@@ -13,6 +13,7 @@ import * as brain from "./brain.js";
 import * as mini from "./mini.js";
 import * as inbox from "./inbox.js";
 import * as plugins from "./plugins.js";
+import * as skills from "./skills.js";
 import { emit } from "./events.js";
 
 export const MODES = {
@@ -24,13 +25,14 @@ const MAX_ROUNDS = 5;
 const PROMPT_CAP = 120_000;
 
 // ---- Prompt ----------------------------------------------------------------------
-function teamLines(self) {
+function teamLines(self, project) {
   return A.list()
     .filter((a) => a.id !== self.id && a.enabled)
     .map((a) => {
       const s = A.status(a).state;
       const tag = a.boss ? `Boss ${a.boss}` : a.backup ? "backup" : `reports to Boss ${a.lead}`;
-      return `- @${a.num} ${a.name}: ${a.role} (${tag}, ${a.provider === "cli" ? "can edit project files" : "text only"}) [${s === "signin" ? "unavailable" : s}]`;
+      const job = project?.jobs?.[a.num] ? ` · job: ${project.jobs[a.num]}` : "";
+      return `- @${a.num} ${a.name}: ${a.role} (${tag}, ${a.provider === "cli" ? "can edit project files" : "text only"}) [${s === "signin" ? "unavailable" : s}]${job}`;
     })
     .join("\n");
 }
@@ -45,6 +47,7 @@ function protocol(agent, canDelegate) {
     agent.boss && `"focus": "the hive's current goal"   set the Mini Brain focus line`,
     agent.provider !== "cli" && `"files": [{"path": "src/main.lua", "content": "..."}]   write files into the project folder`,
     agent.boss && `"roadmap": ["Task 1", "Task 2"]   replace the project roadmap with these tasks`,
+    agent.boss === 1 && `"jobs": {"3": "one clear job", "4": "another job"}   give every available teammate (by number) exactly ONE job for this project`,
     plugins.pluginTools(null).length && `"tool": [{"name": "plugin tool name", "args": {}}]   use a plugin tool; you get the result back`,
   ].filter(Boolean);
   return `To use the hive, end your reply with ONE fenced block of valid JSON, using only the keys you need:
@@ -55,19 +58,20 @@ Available keys:
 ${keys.map((k) => "- " + k).join("\n")}`;
 }
 
-function buildPrompt(agent, project, task, { canDelegate, from }) {
+export function buildPrompt(agent, project, task, { canDelegate, from, thread = "team" }) {
   const notes = brain.listNotes().slice(0, 80).map((n) => n.path.replace(/\.md$/, ""));
-  const chat = P.chat(project.id)
-    .slice(-14)
-    .map((e) => `${who(e.from)}${e.to ? ` → @${e.to}` : ""}: ${e.text.slice(0, 500)}`)
-    .join("\n");
+  const fmt = (e) => `${who(e.from)}${e.to ? ` → @${e.to}` : ""}: ${e.text.slice(0, 500)}`;
+  const chat = P.chat(project.id).slice(-14).map(fmt).join("\n");
+  const dm = thread !== "team" ? P.chat(project.id, thread).slice(-12).map(fmt).join("\n") : "";
   const tools = plugins.pluginTools(null);
+  const mySkills = skills.forAgent(agent);
+  const job = project.jobs?.[agent.num];
   const bossLine = agent.boss
-    ? `You are Boss ${agent.boss}. ${agent.boss === 1 ? "You lead the hive: plan, split work, delegate, and check quality." : "You lead the builders: turn plans into working results, delegating to your builders when it helps."}`
+    ? `You are Boss ${agent.boss}. ${agent.boss === 1 ? "You lead the hive: plan, give every teammate one job, delegate, and check quality." : "You lead the builders: turn plans into working results, delegating to your builders when it helps."}`
     : `You are a team member. A boss or the user gave you a task; do it well and report back briefly.`;
   return `You are ${agent.name} (@${agent.num}), ${agent.role} of the Hive, a team of AIs working together on the project "${project.name}".
 ${bossLine}
-
+${job ? `YOUR JOB ON THIS PROJECT: ${job}\n` : ""}
 PROJECT
 - Folder (your working directory): ${project.dir}
 - Goal: ${project.goal || "(not set yet)"}
@@ -77,13 +81,13 @@ SHARED MEMORY
 - Main Brain (permanent Obsidian vault shared by every AI) has notes: ${notes.join(", ") || "(none yet)"}
 - Mini Brain (shared short-term memory):
 ${mini.miniContext(15)}
-
+${mySkills.length ? `\nSKILLS (the user taught the hive these; always follow them)\n${mySkills.map((k) => `### ${k.name}\n${k.body.replace(/\n*See also \[\[Skills\]\]\.?\s*$/, "").slice(0, 1200)}`).join("\n\n")}\n` : ""}
 TEAM
-${teamLines(agent)}
+${teamLines(agent, project)}
 
 RECENT TEAM CHAT
 ${chat || "(empty)"}
-${tools.length ? `\nPLUGIN TOOLS\n${tools.map((t) => `- ${t.name}: ${t.description.slice(0, 160)}`).join("\n")}\n` : ""}
+${dm ? `\nYOUR PRIVATE CHAT WITH THE USER (only you and the user see this)\n${dm}\n` : ""}${tools.length ? `\nPLUGIN TOOLS\n${tools.map((t) => `- ${t.name}: ${t.description.slice(0, 160)}`).join("\n")}\n` : ""}
 ${protocol(agent, canDelegate)}
 
 Keep the visible part of your reply short: what you did, and anything the team should know.
@@ -151,6 +155,10 @@ async function execute(agent, project, actions, { canDelegate, depth, signal }) 
       note(`Writing file "${f.path}" failed: ${e.message}`);
     }
   }
+  if (agent.boss === 1 && actions.jobs && typeof actions.jobs === "object" && !Array.isArray(actions.jobs)) {
+    const jobs = P.setJobs(project.id, actions.jobs);
+    P.post(project.id, { from: agent.num, kind: "system", text: `gave out jobs: ${Object.entries(jobs).map(([n, j]) => `@${n} ${j}`).join(" · ")}` });
+  }
   if (agent.boss && Array.isArray(actions.roadmap) && actions.roadmap.length) {
     P.setRoadmap(project.id, actions.roadmap);
     P.post(project.id, { from: agent.num, kind: "system", text: `set the roadmap (${actions.roadmap.length} tasks)` });
@@ -207,10 +215,10 @@ export function runAgent(agent, project, task, opts = {}) {
   return run;
 }
 
-async function doRun(agent, project, task, { depth = 0, signal, from } = {}) {
+async function doRun(agent, project, task, { depth = 0, signal, from, thread } = {}) {
   if (signal?.aborted) throw new Error("cancelled");
   const canDelegate = !!agent.boss && depth <= 1;
-  const base = buildPrompt(agent, project, task, { canDelegate, from });
+  const base = buildPrompt(agent, project, task, { canDelegate, from, thread });
   let transcript = "";
   let last = "";
   A.setBusy(agent.id, true);
@@ -299,6 +307,7 @@ export async function discussAndBuild(pid, message) {
   const [b1, b2] = [A.boss(1), A.boss(2)];
   P.post(pid, { from: "you", kind: "msg", text: message });
   if (!project.goal) P.update(pid, { goal: message });
+  P.setJobs(pid, {});
   project.roadmap.state = "planning";
   P.saveRoadmap(project);
   const t = track(pid);
@@ -310,7 +319,7 @@ export async function discussAndBuild(pid, message) {
       critique = await runAgent(b2, project, `Boss 1 (${b1.name}) proposed this plan for "${message}":\n\n${draft}\n\nAs Boss 2, reply briefly: what would you change, add, or reorder? Do not build anything yet.`, { signal: t.signal, depth: 2, from: `@${b1.num} ${b1.name}` });
       P.post(pid, { from: b2.num, kind: "msg", text: critique });
     }
-    const final = await runAgent(b1, project, `Finalize the roadmap for "${message}".\nYour draft:\n${draft}\n\n${critique ? `Boss 2 (${b2.name}) said:\n${critique}\n\n` : ""}Reply with one sentence, then a hive block whose "roadmap" key lists the final tasks in order. Do not delegate yet.`, { signal: t.signal, from: "the hive" });
+    const final = await runAgent(b1, project, `Finalize the roadmap for "${message}".\nYour draft:\n${draft}\n\n${critique ? `Boss 2 (${b2.name}) said:\n${critique}\n\n` : ""}Reply with one sentence, then a hive block with "roadmap" (the final tasks, in order) and "jobs" (exactly ONE clear job for EVERY available teammate, by number, matching what they're best at). Do not delegate yet.`, { signal: t.signal, from: "the hive" });
     if (!P.get(pid).roadmap.tasks.length || P.get(pid).roadmap.state !== "ready") {
       const fallback = roadmapFromText(final).length ? roadmapFromText(final) : roadmapFromText(draft);
       if (!fallback.length) throw new Error("the bosses didn't agree on a roadmap");
@@ -362,6 +371,7 @@ export async function runRoadmap(pid) {
         task.status = "done";
         task.result = text;
         P.post(pid, { from: b1.num, kind: "msg", text });
+        archiveTask(project, i, task);
       } catch (e) {
         if (t.signal.aborted) {
           task.status = "next";
@@ -406,6 +416,119 @@ export function cancel(pid) {
   if (["running", "planning"].includes(p.roadmap.state)) p.roadmap.state = "cancelled";
   P.saveRoadmap(p);
   P.post(pid, { from: "hive", kind: "system", text: "Cancelled." });
+}
+
+// ---- Private chat with one AI -----------------------------------------------------
+export async function dm(pid, agentId, message) {
+  const project = P.get(pid);
+  const agent = A.get(agentId);
+  if (!agent) throw new Error("no such AI");
+  const thread = `dm-${agent.id}`;
+  P.post(pid, { from: "you", kind: "msg", text: message }, thread);
+  const t = track(pid);
+  try {
+    const text = await runAgent(agent, project, message, { signal: t.signal, from: "the user, in a private chat with you", thread });
+    P.post(pid, { from: agent.num, kind: "msg", text }, thread);
+  } catch (e) {
+    P.post(pid, { from: agent.num, kind: "error", text: e.message }, thread);
+  } finally {
+    t.done();
+  }
+}
+
+// ---- Jobs ------------------------------------------------------------------------
+/** Ask Boss 1 to (re)assign exactly one job to every available AI. */
+export async function assignJobs(pid) {
+  const project = P.get(pid);
+  const b1 = A.boss(1);
+  const t = track(pid);
+  try {
+    const text = await runAgent(b1, project, `Give every available teammate exactly ONE clear job for this project (goal: ${project.goal || "see the chat"}), matching what each is best at. Reply with one sentence and a hive block with "jobs". Do not delegate.`, { signal: t.signal, depth: 2, from: "the user" });
+    P.post(pid, { from: b1.num, kind: "msg", text });
+  } catch (e) {
+    P.post(pid, { from: b1.num, kind: "error", text: e.message });
+  } finally {
+    t.done();
+  }
+}
+
+// ---- Learning skills from critiques ----------------------------------------------
+function skillWriter() {
+  const usable = A.list().filter((a) => a.enabled && A.isUsable(a) && !a.boss && a.provider !== "cli");
+  return usable.find((a) => /review|critic/i.test(a.role)) ?? usable[0] ?? A.boss(1);
+}
+
+/** The user critiques a reply; the hive turns it into a skill every AI follows from now on. */
+export async function critique(pid, { thread = "team", entryId, text }) {
+  const project = P.get(pid);
+  const entry = entryId ? P.findEntry(pid, thread, entryId) : null;
+  const target = entry && typeof entry.from === "number" ? A.byNum(entry.from) : null;
+  P.post(pid, { from: "you", kind: "msg", text: `✎ Critique${target ? ` for @${target.num} ${target.name}` : ""}: ${text}` }, thread);
+  const writer = skillWriter();
+  let skill;
+  try {
+    const reply = await A.call(writer, {
+      cwd: project.dir,
+      prompt: `You turn a user's critique into a reusable SKILL for a team of AIs, so the mistake never happens again.
+${entry ? `The reply being critiqued (from ${target ? `@${target.num} ${target.name}, ${target.role}` : "the hive"}):\n"""${entry.text.slice(0, 3000)}"""\n` : ""}
+The user's critique: "${text}"
+
+Answer with ONLY a JSON object, no other text:
+{"name": "short skill title", "applies_to": "all" or a role word like "builder" or "@${target?.num ?? 3}", "when": "when this applies", "rules": ["concrete rule", "another rule"]}
+Make the rules general enough to reuse on future tasks, and specific enough to act on.`,
+    });
+    skill = skills.fromCritiqueReply(reply, text);
+  } catch {
+    skill = skills.fromCritiqueReply("", text);
+  }
+  const saved = skills.save({ ...skill, source: "critique" });
+  mini.remember(`New skill learned from your critique: ${saved.name}`, { author: "hive", tag: "skill" });
+  P.post(pid, { from: "hive", kind: "skill", text: `📘 New skill learned: "${saved.name}" (applies to ${saved.appliesTo}). Every AI will follow it from now on.` }, thread);
+  if (thread !== "team") P.post(pid, { from: "hive", kind: "skill", text: `📘 New skill learned: "${saved.name}" (applies to ${saved.appliesTo}).` });
+  emit("skill.learned", { name: saved.name, appliesTo: saved.appliesTo, path: saved.path });
+  return saved;
+}
+
+// ---- Auto-adding to the vault ----------------------------------------------------
+const noteSafe = (s) => String(s).replace(/[\\/:*?"<>|#^[\]]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60) || "Untitled";
+
+function ensureProjectNote(project) {
+  const p = `Projects/${noteSafe(project.name)}`;
+  try {
+    brain.readNote(p);
+  } catch {
+    brain.writeNote(p, `# ${project.name}\n\n**Goal:** ${project.goal || "(not set)"}\n**Folder:** \`${project.dir}\`\n\nProgress is logged in [[${noteSafe(project.name)} log]].\n`, { author: "hive" });
+  }
+  return p;
+}
+
+/** After each finished task, log it in the vault and let the team's archivist distill it. */
+function archiveTask(project, index, task) {
+  try {
+    ensureProjectNote(project);
+    brain.writeNote(`Projects/${noteSafe(project.name)} log`, `## ${new Date().toISOString().slice(0, 16).replace("T", " ")} · Task ${index + 1}: ${task.title}\n${task.result.slice(0, 2000)}\n\nPart of [[${noteSafe(project.name)}]].`, { mode: "append", author: "hive" });
+  } catch {}
+  const archivist = A.list().find((a) => !a.boss && A.isUsable(a) && /brain|vault|archiv|note|document|memory/i.test(project.jobs?.[a.num] ?? a.role));
+  if (!archivist) return;
+  runAgent(archivist, project, `The team just finished a task. Save what's worth remembering long-term (decisions, how things work, gotchas, reusable ideas) into the Main Brain as small linked notes using the "note" key. Link them to [[${noteSafe(project.name)}]].\n\nTask: ${task.title}\nResult: ${task.result.slice(0, 3000)}`, { from: "the hive (auto-archive)" })
+    .then((text) => P.post(project.id, { from: archivist.num, kind: "system", text: `🧠 ${text.slice(0, 200)}` }))
+    .catch(() => {});
+}
+
+/** Everything fed into the inbox is also captured in the vault under Sources/. */
+export function captureInbox(item) {
+  try {
+    const body = [
+      `# ${item.title}`,
+      `*Added ${item.at.slice(0, 10)} · ${item.kind}*`,
+      item.url ? `Link: ${item.url}` : "",
+      item.file ? `File: \`${item.file.path}\`` : "",
+      item.instructions ? `**Instructions:** ${item.instructions}` : "",
+      item.text ? `\n${item.text.slice(0, 20_000)}` : "",
+      "\nSee [[Sources]].",
+    ].filter(Boolean).join("\n");
+    brain.writeNote(`Sources/${noteSafe(item.title)}`, body, { author: "inbox" });
+  } catch {}
 }
 
 // ---- Inbox + autopilot -----------------------------------------------------------

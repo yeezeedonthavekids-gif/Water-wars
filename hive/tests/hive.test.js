@@ -21,8 +21,11 @@ const api = http.createServer((req, res) => {
     if (req.url.endsWith("/models")) {
       return res.end(JSON.stringify({ data: [{ id: "x/deepseek-old:free", created: 1 }, { id: "x/deepseek-v4.1-flash:free", created: 5 }, { id: "x/deepseek-v4.1-flash", created: 9 }] }));
     }
-    const { model } = JSON.parse(body);
+    const { model, messages } = JSON.parse(body);
     if (model === "bad") return (res.statusCode = 500), res.end("{}");
+    if (messages.at(-1).content.includes("reusable SKILL")) {
+      return res.end(JSON.stringify({ choices: [{ message: { content: '{"name": "Always add checkpoints", "applies_to": "builder", "when": "making obby stages", "rules": ["Put a checkpoint at the start of every stage"]}' } }] }));
+    }
     res.end(JSON.stringify({ choices: [{ message: { content: `<think>hidden</think>looks good (${model})` } }] }));
   });
 });
@@ -109,6 +112,45 @@ test("Discuss + build: plan, critique, roadmap, delegation, backup takeover", as
   assert.ok(log.some((e) => e.from === 5 && e.text === "backup did it"));
   assert.ok(fs.existsSync(path.join(p.dir, "built.txt")), "Codex stand-in edited the project folder");
   assert.match(brain.readNote("Projects/Obby").content, /progress/);
+  // Boss 1 gave every teammate one job, and each AI sees its own job.
+  assert.deepEqual(p.jobs, { 2: "Build every stage", 3: "Keep the vault notes up to date", 4: "Playtest each stage" });
+  assert.match(hive.buildPrompt(A.byNum(4), p, "x", {}), /YOUR JOB ON THIS PROJECT: Playtest each stage/);
+  // Finished tasks were logged in the vault automatically, and the archivist (@3) distilled them.
+  assert.match(brain.readNote(`Projects/${p.name} log`).content, /Task 1: Make the map/);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.ok(P.chat(pid).some((e) => e.from === 3 && e.text.startsWith("🧠")));
+});
+
+test("private chat with one AI stays out of the team chat", async () => {
+  const pid = P.currentId();
+  const b2 = A.boss(2);
+  const before = P.chat(pid).length;
+  await hive.dm(pid, b2.id, "how is it going?");
+  const thread = P.chat(pid, `dm-${b2.id}`);
+  assert.deepEqual(thread.map((e) => [e.from, e.text]), [["you", "how is it going?"], [2, "built it"]]);
+  assert.equal(P.chat(pid).length, before);
+  assert.match(hive.buildPrompt(b2, P.get(pid), "x", { thread: `dm-${b2.id}` }), /YOUR PRIVATE CHAT WITH THE USER[\s\S]*how is it going\?/);
+});
+
+test("a critique becomes a skill that the matching AIs follow", async () => {
+  const pid = P.currentId();
+  const skills = await import("../lib/skills.js");
+  const target = P.chat(pid).find((e) => e.from === 2);
+  const saved = await hive.critique(pid, { entryId: target.id, text: "you forgot checkpoints" });
+  assert.equal(saved.name, "Always add checkpoints");
+  assert.equal(saved.appliesTo, "builder");
+  assert.equal(skills.list().length, 1);
+  assert.match(brain.readNote(saved.path).content, /Put a checkpoint at the start of every stage/);
+  const builder = A.boss(2); // "Lead Builder"
+  assert.match(hive.buildPrompt(builder, P.get(pid), "x", {}), /SKILLS[\s\S]*Always add checkpoints/);
+  assert.doesNotMatch(hive.buildPrompt(A.byNum(3), P.get(pid), "x", {}), /SKILLS \(the user taught/);
+  assert.ok(P.chat(pid).some((e) => e.kind === "skill"));
+});
+
+test("inbox items are captured into the vault", () => {
+  const inbox = { id: "x", title: "Obby ideas", kind: "text", text: "lava stage", url: "", file: null, at: new Date().toISOString() };
+  hive.captureInbox(inbox);
+  assert.match(brain.readNote("Sources/Obby ideas").content, /lava stage/);
 });
 
 test("pause after this task stops after one task; resume finishes", async () => {

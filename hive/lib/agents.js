@@ -13,7 +13,8 @@ import { ROOT, DATA_DIR, VAULT_DIR, readJSON, writeJSON, id } from "./store.js";
 import { emit } from "./events.js";
 
 const FILE = "agents.json";
-const ENV_FILE = path.join(ROOT, ".env");
+// The desktop app keeps keys next to its data (HIVE_ENV_FILE); otherwise hive/.env.
+const ENV_FILE = process.env.HIVE_ENV_FILE || path.join(ROOT, ".env");
 
 // ---- Presets ---------------------------------------------------------------------
 // Model "auto:a,b,c" = ask the provider which models exist right now and use the
