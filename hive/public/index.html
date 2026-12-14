@@ -11,7 +11,7 @@
   <header>
     <div class="brand">🐝 <b>Hive</b></div>
     <nav>
-      <button data-tab="hive" class="active">Bosses</button>
+      <button data-tab="hive" class="active">Hive</button>
       <button data-tab="inbox">Inbox <span id="inboxCount" class="pill"></span></button>
       <button data-tab="brain">Main Brain</button>
       <button data-tab="mini">Mini Brain</button>
@@ -21,9 +21,50 @@
   </header>
 
   <main>
-    <!-- BOSSES -->
+    <!-- HIVE -->
     <section id="tab-hive" class="tab active">
-      <div id="bossGrid" class="boss-grid"></div>
+      <div class="hive-layout">
+        <div class="panel hive-panel">
+          <div class="hive-top">
+            <select id="projectSel" title="Project"></select>
+            <button id="projectEdit" title="Project settings">✎</button>
+            <button id="projectNew" title="New project">＋ Project</button>
+            <span id="hiveStatus" class="hint"></span>
+          </div>
+          <svg id="hex" viewBox="0 0 1000 760" role="img" aria-label="The hive: every AI and who it reports to"></svg>
+          <div class="legend">
+            <span><i class="lg boss"></i> Boss</span>
+            <span><i class="lg"></i> Member</span>
+            <span><i class="lg dashed"></i> Backup</span>
+            <span><i class="dot working"></i> Working now</span>
+            <span><i class="dot ready"></i> Ready</span>
+            <span><i class="dot signin"></i> Needs sign-in</span>
+            <span><i class="dot off"></i> Off</span>
+            <span class="hint">Click an AI to see its role or change how it works, or type <b>@number</b> in the chat to talk to just that one.</span>
+          </div>
+        </div>
+        <div class="side">
+          <div class="panel roadmap-panel">
+            <div class="row between"><h3>Roadmap</h3><span id="rmState" class="badge"></span></div>
+            <p id="rmCurrent" class="hint"></p>
+            <ol id="roadmap" class="roadmap"></ol>
+            <div class="row">
+              <button id="rmPause">Pause after this task</button>
+              <button id="rmResume">Resume</button>
+              <button id="rmCancel" class="danger">Cancel</button>
+            </div>
+          </div>
+          <div class="panel chat-panel">
+            <div class="row between"><h3>Team chat</h3><button id="chatClear" class="small" title="Clear this project's chat">Clear</button></div>
+            <div id="chat" class="chat"></div>
+            <textarea id="chatInput" rows="3" placeholder="Tell the hive what to make… (@3 talks to just that one)"></textarea>
+            <div class="row end">
+              <button id="chatSend" title="Ask Boss 1, or whoever you @mention">Send</button>
+              <button id="chatBuild" class="primary" title="Bosses discuss a plan, make a roadmap, then build it task by task">Discuss + build</button>
+            </div>
+          </div>
+        </div>
+      </div>
       <div class="panel feed-panel">
         <h3>Live activity</h3>
         <ol id="feed" class="feed"></ol>
@@ -42,7 +83,7 @@
         </div>
         <textarea id="inText" rows="4" placeholder="Paste text, or tell the boss what to do with it…"></textarea>
         <div class="row">
-          <label>Boss <select id="inBoss"></select></label>
+          <label>Give to <select id="inBoss"></select></label>
           <label>Mode
             <select id="inMode"><option value="learn">Learn</option><option value="build">Build</option><option value="experiment">Experiment</option></select>
           </label>
@@ -101,11 +142,9 @@
         <div id="presets" class="presets"></div>
       </div>
       <div class="panel">
-        <h3>Custom plugin</h3>
-        <div class="row">
-          <label>Type <select id="plType"><option value="mcp">MCP server</option><option value="ai">Other AI</option></select></label>
-          <input id="plName" placeholder="name (e.g. blender)" />
-        </div>
+        <h3>Custom MCP plugin</h3>
+        <p class="hint">Plugins give every AI in the hive extra tools. To add another AI, use <b>＋ Add</b> on the Hive map instead.</p>
+        <div class="row"><input id="plName" placeholder="name (e.g. blender)" /></div>
         <div id="plMcp">
           <div class="row">
             <label>Transport <select id="plTransport"><option value="stdio">stdio (local command)</option><option value="http">HTTP (URL)</option></select></label>
@@ -114,37 +153,75 @@
             <input id="plUrl" placeholder="https://…/mcp" hidden />
           </div>
         </div>
-        <div id="plAi" hidden>
-          <div class="row">
-            <input id="plBase" placeholder="Base URL (OpenAI-compatible), e.g. http://localhost:11434/v1" />
-            <input id="plModel" placeholder="model" />
-            <input id="plKeyEnv" placeholder="API key env var (optional)" />
-          </div>
-        </div>
         <button id="plAdd" class="primary">Add plugin</button>
       </div>
       <div class="panel"><h3>Installed</h3><ul id="pluginList" class="list"></ul></div>
     </section>
   </main>
 
-  <dialog id="bossDialog">
-    <form method="dialog" id="bossForm">
-      <h3>Boss settings</h3>
-      <label>Name <input name="name" /></label>
-      <label>Colour <input name="color" type="color" /></label>
-      <label>Personality / role <textarea name="persona" rows="3"></textarea></label>
-      <label>Model <input name="model" list="models" /></label>
-      <datalist id="models">
-        <option value="claude-opus-5-5"></option>
-        <option value="claude-sonnet-5-5"></option>
-        <option value="claude-haiku-5-5"></option>
-        <option value="claude-fable-5-2"></option>
+  <dialog id="agentDialog">
+    <form method="dialog" id="agentForm">
+      <h3 id="agTitle"></h3>
+      <p id="agStatus" class="hint"></p>
+      <div class="grid2">
+        <label>Name <input name="name" required /></label>
+        <label>Role <input name="role" list="roles" /></label>
+      </div>
+      <datalist id="roles">
+        <option>Chief Architect</option><option>Lead Builder</option><option>Builder</option><option>Reviewer</option>
+        <option>Critic</option><option>Tester</option><option>Researcher</option><option>CFO</option><option>Side helper</option><option>Backup</option>
       </datalist>
-      <label>Effort
-        <select name="effort"><option>low</option><option>medium</option><option>high</option><option>xhigh</option><option>max</option></select>
-      </label>
-      <fieldset><legend>Plugins this boss may use</legend><div id="bossPlugins"></div></fieldset>
-      <menu><button value="cancel">Cancel</button><button value="save" class="primary">Save</button></menu>
+      <label>Which AI <select name="preset"></select></label>
+      <p id="agHelp" class="hint"></p>
+      <div data-for="cli">
+        <label>Command <input name="command" placeholder="claude" /></label>
+        <label>Arguments, one per line <textarea name="args" rows="4"></textarea></label>
+        <p class="hint">The prompt is sent on stdin, unless an argument contains <code>{prompt}</code>. <code>{outFile}</code> is a file the AI writes its answer to.</p>
+      </div>
+      <div data-for="openai">
+        <label>API address <input name="baseUrl" placeholder="https://…/v1" /></label>
+        <label>Model <input name="model" /></label>
+        <p class="hint"><code>auto:deepseek,qwen!free</code> picks the newest model matching the first name it finds; <code>!free</code> = only free models.</p>
+      </div>
+      <div data-for="openai claude">
+        <div class="grid2">
+          <label>Key name <input name="apiKeyEnv" placeholder="GROQ_API_KEY" /></label>
+          <label>Paste key (saved in hive/.env) <input id="agKey" type="password" autocomplete="off" placeholder="leave empty to keep" /></label>
+        </div>
+      </div>
+      <div data-for="claude">
+        <div class="grid2">
+          <label>Model <input name="claudeModel" list="claudeModels" /></label>
+          <label>Effort <select name="effort"><option>low</option><option>medium</option><option>high</option><option>xhigh</option><option>max</option></select></label>
+        </div>
+        <datalist id="claudeModels"><option value="claude-opus-5-5"></option><option value="claude-sonnet-5-5"></option><option value="claude-haiku-5-5"></option></datalist>
+      </div>
+      <div class="grid2">
+        <label data-worker>Reports to <select name="lead"><option value="1">Boss 1</option><option value="2">Boss 2</option></select></label>
+        <label>Colour <input name="color" type="color" /></label>
+      </div>
+      <div class="row">
+        <label class="check"><input type="checkbox" name="enabled" /> On</label>
+        <label class="check" data-worker><input type="checkbox" name="backup" /> Backup (takes over when someone fails)</label>
+        <label class="check"><input type="checkbox" name="autopilot" /> Autopilot (picks up new inbox items)</label>
+      </div>
+      <menu>
+        <button type="button" id="agDelete" class="danger">Remove</button>
+        <span class="spacer"></span>
+        <button value="cancel" formnovalidate>Cancel</button>
+        <button value="save" class="primary">Save</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <dialog id="projectDialog">
+    <form method="dialog" id="projectForm">
+      <h3 id="pjTitle">Project</h3>
+      <label>Name <input name="name" required /></label>
+      <label>Goal <textarea name="goal" rows="3" placeholder="e.g. An obby Roblox game with 6 stages"></textarea></label>
+      <label>Folder on this computer (where the AIs build) <input name="dir" placeholder="leave empty to use a folder inside Hive" /></label>
+      <label>Mode <select name="mode"><option value="build">Build</option><option value="learn">Learn</option><option value="experiment">Experiment</option></select></label>
+      <menu><button type="button" id="pjDelete" class="danger">Delete</button><span class="spacer"></span><button value="cancel" formnovalidate>Cancel</button><button value="save" class="primary">Save</button></menu>
     </form>
   </dialog>
 

@@ -9,7 +9,9 @@ import * as brain from "./lib/brain.js";
 import * as mini from "./lib/mini.js";
 import * as inbox from "./lib/inbox.js";
 import * as plugins from "./lib/plugins.js";
-import * as bosses from "./lib/bosses.js";
+import * as A from "./lib/agents.js";
+import * as P from "./lib/projects.js";
+import * as hive from "./lib/hive.js";
 
 const PORT = Number(process.env.PORT || 4321);
 const HOST = process.env.HIVE_HOST || "127.0.0.1";
@@ -23,16 +25,28 @@ const route = (method, pattern, handler) => {
   routes.push({ method, re, keys, handler });
 };
 
-// ---- Bosses
-route("GET", "/api/bosses", () => bosses.listBosses());
-route("PATCH", "/api/bosses/:id", ({ params, body }) => bosses.updateBoss(params.id, body));
-route("GET", "/api/bosses/:id/history", ({ params }) => bosses.getHistory(params.id));
-route("POST", "/api/bosses/:id/reset", ({ params }) => (bosses.resetThread(params.id), { ok: true }));
-route("POST", "/api/bosses/:id/ask", ({ params, body }) => {
-  // Fire and forget: progress streams over /api/events.
-  bosses.ask(params.id, String(body.message || "")).catch(() => {});
-  return { queued: true };
-});
+// ---- Agents (the AIs in the hive)
+route("GET", "/api/agents", () => ({ agents: A.publicList(), presets: A.PRESETS }));
+route("POST", "/api/agents", ({ body }) => A.create(body.preset || "custom-api", body.fields || {}));
+route("PATCH", "/api/agents/:id", ({ params, body }) => A.update(params.id, body));
+route("DELETE", "/api/agents/:id", ({ params }) => (A.remove(params.id), { ok: true }));
+route("POST", "/api/keys", ({ body }) => (A.saveKey(body.name, body.value), { ok: true }));
+
+// ---- Projects, chat and roadmap
+route("GET", "/api/projects", () => ({ current: P.currentId(), projects: P.list() }));
+route("POST", "/api/projects", ({ body }) => P.create(body));
+route("PATCH", "/api/projects/:id", ({ params, body }) => P.update(params.id, body));
+route("DELETE", "/api/projects/:id", ({ params }) => (P.remove(params.id), { ok: true }));
+route("POST", "/api/projects/:id/select", ({ params }) => (P.select(params.id), { ok: true }));
+route("GET", "/api/projects/:id/chat", ({ params }) => P.chat(params.id));
+route("POST", "/api/projects/:id/chat/clear", ({ params }) => (P.clearChat(params.id), { ok: true }));
+// Fire and forget: progress streams over /api/events.
+route("POST", "/api/projects/:id/chat", ({ params, body }) => (hive.chat(params.id, String(body.message || "")), { queued: true }));
+route("POST", "/api/projects/:id/build", ({ params, body }) => (hive.discussAndBuild(params.id, String(body.message || "")), { queued: true }));
+route("POST", "/api/projects/:id/resume", ({ params }) => (hive.runRoadmap(params.id), { queued: true }));
+route("POST", "/api/projects/:id/pause-after", ({ params, body }) => (hive.setPauseAfter(params.id, body.on), { ok: true }));
+route("POST", "/api/projects/:id/cancel", ({ params }) => (hive.cancel(params.id), { ok: true }));
+route("PUT", "/api/projects/:id/roadmap", ({ params, body }) => (P.setRoadmap(params.id, body.tasks || []), { ok: true }));
 
 // ---- Main Brain
 route("GET", "/api/brain", () => ({ vault: VAULT_DIR, notes: brain.listNotes() }));
@@ -57,11 +71,11 @@ route("POST", "/api/mini/clear", () => (mini.clearMini(), { ok: true }));
 route("GET", "/api/inbox", () => inbox.listInbox());
 route("POST", "/api/inbox", ({ body }) => {
   const item = inbox.addItem(body);
-  if (body.processNow) bosses.processItem(item.id, body.assignedTo).catch(() => {});
+  if (body.processNow) hive.processItem(item.id, body.assignedTo);
   return item;
 });
 route("POST", "/api/inbox/:id/process", ({ params, body }) => {
-  bosses.processItem(params.id, body.boss).catch(() => {});
+  hive.processItem(params.id, body.agent);
   return { queued: true };
 });
 route("DELETE", "/api/inbox/:id", ({ params }) => (inbox.removeItem(params.id), { ok: true }));
@@ -121,6 +135,13 @@ function readBody(req) {
       }
     });
     req.on("error", reject);
+  });
+}
+
+for (const sig of ["SIGINT", "SIGTERM"]) {
+  process.on(sig, () => {
+    hive.stopAll(); // don't leave Claude Code / Codex running after Hive closes
+    setTimeout(() => process.exit(0), 300);
   });
 }
 

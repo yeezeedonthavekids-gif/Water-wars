@@ -1,0 +1,437 @@
+// THE HIVE: runs agents, lets bosses delegate, swaps in backups when an AI fails,
+// and drives a project's roadmap one task at a time.
+//
+// Agents can be command-line tools (Claude Code, Codex…) or plain chat APIs, so they
+// talk to the hive through a tiny text protocol: a fenced ```hive JSON block at the
+// end of a reply. The hive carries it out and, when there are results (teammates'
+// replies, notes that were read…), calls the agent again with them.
+import fs from "node:fs";
+import path from "node:path";
+import * as A from "./agents.js";
+import * as P from "./projects.js";
+import * as brain from "./brain.js";
+import * as mini from "./mini.js";
+import * as inbox from "./inbox.js";
+import * as plugins from "./plugins.js";
+import { emit } from "./events.js";
+
+export const MODES = {
+  learn: "LEARN: study things, extract key ideas, and file them as small, well-linked notes in the Main Brain.",
+  build: "BUILD: make something concrete (code, assets, scenes, docs) in the project folder, then record what was built in the Main Brain.",
+  experiment: "EXPERIMENT: form a hypothesis, try variations, compare, and write up what worked under Experiments/ in the Main Brain.",
+};
+const MAX_ROUNDS = 5;
+const PROMPT_CAP = 120_000;
+
+// ---- Prompt ----------------------------------------------------------------------
+function teamLines(self) {
+  return A.list()
+    .filter((a) => a.id !== self.id && a.enabled)
+    .map((a) => {
+      const s = A.status(a).state;
+      const tag = a.boss ? `Boss ${a.boss}` : a.backup ? "backup" : `reports to Boss ${a.lead}`;
+      return `- @${a.num} ${a.name}: ${a.role} (${tag}, ${a.provider === "cli" ? "can edit project files" : "text only"}) [${s === "signin" ? "unavailable" : s}]`;
+    })
+    .join("\n");
+}
+
+function protocol(agent, canDelegate) {
+  const keys = [
+    canDelegate && `"delegate": [{"to": 3, "task": "clear, self-contained instructions"}]   hand work to teammates by number; you get their replies back`,
+    `"read": ["Note name"]   read Main Brain notes; you get their text back`,
+    `"search": "keywords"   search the Main Brain; you get matches back`,
+    `"note": [{"path": "Folder/Note name", "content": "markdown, link with [[Other note]]", "mode": "append"}]   save to the Main Brain (mode "append" or "overwrite")`,
+    `"mini": ["short update for the team"]   post to the shared Mini Brain`,
+    agent.boss && `"focus": "the hive's current goal"   set the Mini Brain focus line`,
+    agent.provider !== "cli" && `"files": [{"path": "src/main.lua", "content": "..."}]   write files into the project folder`,
+    agent.boss && `"roadmap": ["Task 1", "Task 2"]   replace the project roadmap with these tasks`,
+    plugins.pluginTools(null).length && `"tool": [{"name": "plugin tool name", "args": {}}]   use a plugin tool; you get the result back`,
+  ].filter(Boolean);
+  return `To use the hive, end your reply with ONE fenced block of valid JSON, using only the keys you need:
+\`\`\`hive
+{"mini": ["example"]}
+\`\`\`
+Available keys:
+${keys.map((k) => "- " + k).join("\n")}`;
+}
+
+function buildPrompt(agent, project, task, { canDelegate, from }) {
+  const notes = brain.listNotes().slice(0, 80).map((n) => n.path.replace(/\.md$/, ""));
+  const chat = P.chat(project.id)
+    .slice(-14)
+    .map((e) => `${who(e.from)}${e.to ? ` → @${e.to}` : ""}: ${e.text.slice(0, 500)}`)
+    .join("\n");
+  const tools = plugins.pluginTools(null);
+  const bossLine = agent.boss
+    ? `You are Boss ${agent.boss}. ${agent.boss === 1 ? "You lead the hive: plan, split work, delegate, and check quality." : "You lead the builders: turn plans into working results, delegating to your builders when it helps."}`
+    : `You are a team member. A boss or the user gave you a task; do it well and report back briefly.`;
+  return `You are ${agent.name} (@${agent.num}), ${agent.role} of the Hive, a team of AIs working together on the project "${project.name}".
+${bossLine}
+
+PROJECT
+- Folder (your working directory): ${project.dir}
+- Goal: ${project.goal || "(not set yet)"}
+- Mode: ${MODES[project.mode] ?? MODES.build}
+
+SHARED MEMORY
+- Main Brain (permanent Obsidian vault shared by every AI) has notes: ${notes.join(", ") || "(none yet)"}
+- Mini Brain (shared short-term memory):
+${mini.miniContext(15)}
+
+TEAM
+${teamLines(agent)}
+
+RECENT TEAM CHAT
+${chat || "(empty)"}
+${tools.length ? `\nPLUGIN TOOLS\n${tools.map((t) => `- ${t.name}: ${t.description.slice(0, 160)}`).join("\n")}\n` : ""}
+${protocol(agent, canDelegate)}
+
+Keep the visible part of your reply short: what you did, and anything the team should know.
+
+TASK${from ? ` (from ${from})` : ""}:
+${task}`;
+}
+
+const who = (from) => {
+  if (from === "you" || from === "hive") return from;
+  const a = A.byNum(from);
+  return a ? `@${a.num} ${a.name}` : `@${from}`;
+};
+
+// ---- Protocol parsing ------------------------------------------------------------
+export function parseBlocks(text) {
+  const actions = {};
+  const errors = [];
+  const re = /```hive\s*\n?([\s\S]*?)```/g;
+  for (const m of text.matchAll(re)) {
+    let obj;
+    try {
+      obj = JSON.parse(m[1]);
+    } catch {
+      try {
+        obj = JSON.parse(m[1].replace(/,\s*([}\]])/g, "$1"));
+      } catch (e) {
+        errors.push(e.message);
+        continue;
+      }
+    }
+    for (const [k, v] of Object.entries(obj ?? {})) {
+      if (Array.isArray(v)) actions[k] = [...(actions[k] ?? []), ...v];
+      else actions[k] = v;
+    }
+  }
+  return { clean: text.replace(re, "").trim(), actions, errors };
+}
+
+function safeProjectPath(project, rel) {
+  const abs = path.resolve(project.dir, String(rel || ""));
+  if (!abs.startsWith(project.dir + path.sep)) throw new Error(`file path escapes the project folder: ${rel}`);
+  return abs;
+}
+
+async function execute(agent, project, actions, { canDelegate, depth, signal }) {
+  const followUp = [];
+  const note = (s) => followUp.push(s);
+  for (const n of [].concat(actions.note ?? [])) {
+    try {
+      brain.writeNote(n.path, String(n.content ?? ""), { mode: n.mode === "overwrite" ? "overwrite" : "append", author: agent.name });
+    } catch (e) {
+      note(`Saving note "${n.path}" failed: ${e.message}`);
+    }
+  }
+  for (const m of [].concat(actions.mini ?? [])) mini.remember(String(m), { author: agent.name, tag: "update" });
+  if (agent.boss && typeof actions.focus === "string") mini.setFocus(actions.focus, agent.name);
+  for (const f of [].concat(actions.files ?? [])) {
+    try {
+      const abs = safeProjectPath(project, f.path);
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, String(f.content ?? ""));
+      emit("project.file", { project: project.id, path: f.path, author: agent.name });
+    } catch (e) {
+      note(`Writing file "${f.path}" failed: ${e.message}`);
+    }
+  }
+  if (agent.boss && Array.isArray(actions.roadmap) && actions.roadmap.length) {
+    P.setRoadmap(project.id, actions.roadmap);
+    P.post(project.id, { from: agent.num, kind: "system", text: `set the roadmap (${actions.roadmap.length} tasks)` });
+  }
+  for (const r of [].concat(actions.read ?? [])) {
+    try {
+      note(`NOTE "${r}":\n${brain.readNote(r).content.slice(0, 20_000)}`);
+    } catch (e) {
+      note(`NOTE "${r}": ${e.message}`);
+    }
+  }
+  if (actions.search) note(`SEARCH "${actions.search}":\n${JSON.stringify(brain.search(actions.search, 8), null, 1)}`);
+  for (const t of [].concat(actions.tool ?? [])) {
+    try {
+      const res = await plugins.callPluginTool(t.name, t.args ?? {});
+      const text = res.content.map((c) => (c.type === "text" ? c.text : `[${c.type}]`)).join("\n");
+      emit("agent.tool", { agent: agent.id, tool: t.name });
+      note(`TOOL ${t.name}${res.isError ? " (error)" : ""}:\n${text.slice(0, 20_000)}`);
+    } catch (e) {
+      note(`TOOL ${t.name} failed: ${e.message}`);
+    }
+  }
+  const delegations = canDelegate ? [].concat(actions.delegate ?? []) : [];
+  if (actions.delegate && !canDelegate) note("You can't delegate; do the task yourself.");
+  const replies = await Promise.all(
+    delegations.map(async (d) => {
+      const target = A.byNum(d.to);
+      if (!target) return `@${d.to}: there is no AI with that number.`;
+      if (target.id === agent.id || (target.boss && target.boss <= agent.boss)) return `@${d.to}: you can't delegate to yourself or to a boss above you.`;
+      P.post(project.id, { from: agent.num, to: target.num, kind: "delegate", text: String(d.task ?? "") });
+      try {
+        const { who: doer, text } = await runWithBackup(target, project, String(d.task ?? ""), { depth: depth + 1, signal, from: `@${agent.num} ${agent.name}` });
+        P.post(project.id, { from: doer.num, kind: "msg", text });
+        return `Reply from @${doer.num} ${doer.name}${doer.id !== target.id ? ` (backup for @${target.num})` : ""}:\n${text}`;
+      } catch (e) {
+        if (signal?.aborted) throw e;
+        P.post(project.id, { from: target.num, kind: "error", text: e.message });
+        return `@${target.num} ${target.name} failed and no backup could help: ${e.message}`;
+      }
+    }),
+  );
+  followUp.push(...replies);
+  return followUp;
+}
+
+// ---- Running agents --------------------------------------------------------------
+const queues = new Map();
+
+/** Queue a task for one agent (each agent does one thing at a time). */
+export function runAgent(agent, project, task, opts = {}) {
+  const prev = queues.get(agent.id) ?? Promise.resolve();
+  const run = prev.then(() => doRun(agent, project, task, opts));
+  queues.set(agent.id, run.catch(() => {}));
+  return run;
+}
+
+async function doRun(agent, project, task, { depth = 0, signal, from } = {}) {
+  if (signal?.aborted) throw new Error("cancelled");
+  const canDelegate = !!agent.boss && depth <= 1;
+  const base = buildPrompt(agent, project, task, { canDelegate, from });
+  let transcript = "";
+  let last = "";
+  A.setBusy(agent.id, true);
+  try {
+    for (let round = 0; round < MAX_ROUNDS; round++) {
+      let prompt = base + transcript;
+      if (prompt.length > PROMPT_CAP) prompt = base + "\n\n…(earlier rounds trimmed)…\n" + transcript.slice(-(PROMPT_CAP - base.length));
+      const out = await A.call(agent, { prompt, cwd: project.dir, signal });
+      const { clean, actions, errors } = parseBlocks(out);
+      if (clean) last = clean;
+      const followUp = await execute(agent, project, actions, { canDelegate, depth, signal });
+      if (errors.length) followUp.push(`Your hive block wasn't valid JSON (${errors[0]}). Send it again if it mattered.`);
+      if (!followUp.length || round === MAX_ROUNDS - 1) break;
+      transcript += `\n\n---\nYOUR PREVIOUS REPLY:\n${out}\n\n---\nRESULTS:\n${followUp.join("\n\n")}\n\nContinue the task with these results. End with a short summary for the team.`;
+    }
+    return last || "(done, no message)";
+  } finally {
+    A.setBusy(agent.id, false);
+  }
+}
+
+async function runWithBackup(target, project, task, opts) {
+  try {
+    if (!A.isUsable(target)) throw new Error(A.status(target).reason || `${target.name} is unavailable`);
+    return { who: target, text: await runAgent(target, project, task, opts) };
+  } catch (err) {
+    if (opts.signal?.aborted) throw err;
+    for (const b of A.list().filter((x) => x.backup && x.id !== target.id && A.isUsable(x))) {
+      P.post(project.id, { from: "hive", kind: "system", text: `@${target.num} ${target.name} couldn't do it (${err.message}). @${b.num} ${b.name} is taking over.` });
+      try {
+        return { who: b, text: await runAgent(b, project, task, opts) };
+      } catch (e) {
+        if (opts.signal?.aborted) throw e;
+      }
+    }
+    throw err;
+  }
+}
+
+// ---- Cancelling ------------------------------------------------------------------
+const controllers = new Map(); // project id -> Set<AbortController>
+function track(pid) {
+  const c = new AbortController();
+  if (!controllers.has(pid)) controllers.set(pid, new Set());
+  controllers.get(pid).add(c);
+  return { signal: c.signal, done: () => controllers.get(pid)?.delete(c) };
+}
+
+// ---- Chat ------------------------------------------------------------------------
+/** A user message. "@3 ..." talks to just that AI; otherwise Boss 1 answers. */
+export async function chat(pid, message) {
+  const project = P.get(pid);
+  P.post(pid, { from: "you", kind: "msg", text: message });
+  const nums = [...new Set([...message.matchAll(/@(\d+)/g)].map((m) => Number(m[1])))];
+  const targets = nums.length ? nums.map((n) => A.byNum(n)).filter(Boolean) : [A.boss(1)];
+  if (!targets.length) return P.post(pid, { from: "hive", kind: "system", text: "Nobody has that number." });
+  const t = track(pid);
+  try {
+    await Promise.all(
+      targets.map(async (a) => {
+        try {
+          const { who: doer, text } = await runWithBackup(a, project, message, { signal: t.signal, from: "the user" });
+          P.post(pid, { from: doer.num, kind: "msg", text });
+        } catch (e) {
+          P.post(pid, { from: a.num, kind: "error", text: e.message });
+        }
+      }),
+    );
+  } finally {
+    t.done();
+  }
+}
+
+// ---- Discuss + build -------------------------------------------------------------
+function roadmapFromText(text) {
+  return text
+    .split("\n")
+    .map((l) => l.match(/^\s*(?:\d+[.)]|[-*])\s+(.+)/)?.[1])
+    .filter(Boolean)
+    .slice(0, 10);
+}
+
+/** Bosses discuss the request, agree on a roadmap, then build it task by task. */
+export async function discussAndBuild(pid, message) {
+  const project = P.get(pid);
+  const [b1, b2] = [A.boss(1), A.boss(2)];
+  P.post(pid, { from: "you", kind: "msg", text: message });
+  if (!project.goal) P.update(pid, { goal: message });
+  project.roadmap.state = "planning";
+  P.saveRoadmap(project);
+  const t = track(pid);
+  try {
+    const draft = await runAgent(b1, project, `The user wants: ${message}\n\nDraft a plan as a numbered list of 3 to 8 concrete tasks, each doable by the team in one go. Say which teammates (by @number) should do what. Do not build anything yet.`, { signal: t.signal, from: "the user" });
+    P.post(pid, { from: b1.num, kind: "msg", text: draft });
+    let critique = "";
+    if (b2 && A.isUsable(b2)) {
+      critique = await runAgent(b2, project, `Boss 1 (${b1.name}) proposed this plan for "${message}":\n\n${draft}\n\nAs Boss 2, reply briefly: what would you change, add, or reorder? Do not build anything yet.`, { signal: t.signal, depth: 2, from: `@${b1.num} ${b1.name}` });
+      P.post(pid, { from: b2.num, kind: "msg", text: critique });
+    }
+    const final = await runAgent(b1, project, `Finalize the roadmap for "${message}".\nYour draft:\n${draft}\n\n${critique ? `Boss 2 (${b2.name}) said:\n${critique}\n\n` : ""}Reply with one sentence, then a hive block whose "roadmap" key lists the final tasks in order. Do not delegate yet.`, { signal: t.signal, from: "the hive" });
+    if (!P.get(pid).roadmap.tasks.length || P.get(pid).roadmap.state !== "ready") {
+      const fallback = roadmapFromText(final).length ? roadmapFromText(final) : roadmapFromText(draft);
+      if (!fallback.length) throw new Error("the bosses didn't agree on a roadmap");
+      P.setRoadmap(pid, fallback);
+    }
+    P.post(pid, { from: b1.num, kind: "msg", text: parseBlocks(final).clean || "Roadmap ready." });
+  } catch (e) {
+    project.roadmap.state = signalState(t.signal, "idle");
+    P.saveRoadmap(project);
+    P.post(pid, { from: "hive", kind: "error", text: `Planning stopped: ${e.message}` });
+    return;
+  } finally {
+    t.done();
+  }
+  return runRoadmap(pid);
+}
+
+const signalState = (signal, otherwise) => (signal.aborted ? "cancelled" : otherwise);
+
+/** Work through the roadmap, one task at a time, until done, paused or cancelled. */
+export async function runRoadmap(pid) {
+  const project = P.get(pid);
+  const rm = project.roadmap;
+  if (rm.state === "running") return;
+  const b1 = A.boss(1);
+  rm.state = "running";
+  P.saveRoadmap(project);
+  const t = track(pid);
+  try {
+    while (true) {
+      const i = rm.tasks.findIndex((x) => x.status === "next" || x.status === "failed");
+      if (i === -1) {
+        rm.state = "done";
+        P.post(pid, { from: "hive", kind: "system", text: "🎉 Roadmap complete." });
+        break;
+      }
+      const task = rm.tasks[i];
+      task.status = "doing";
+      P.saveRoadmap(project);
+      P.post(pid, { from: "hive", kind: "system", text: `Task ${i + 1} of ${rm.tasks.length}: ${task.title}` });
+      try {
+        const done = rm.tasks.slice(0, i).map((x, k) => `${k + 1}. ${x.title}: ${x.result.slice(0, 300)}`).join("\n");
+        const text = await runAgent(
+          b1,
+          project,
+          `ROADMAP TASK ${i + 1} of ${rm.tasks.length}: ${task.title}\n\n${done ? `Already done:\n${done}\n\n` : ""}Get this task done now. Delegate the building to Boss 2 and the right teammates, have a reviewer or tester check the result if useful, then reply with a short summary of what was done.`,
+          { signal: t.signal, from: "the roadmap" },
+        );
+        task.status = "done";
+        task.result = text;
+        P.post(pid, { from: b1.num, kind: "msg", text });
+      } catch (e) {
+        if (t.signal.aborted) {
+          task.status = "next";
+          break;
+        }
+        task.status = "failed";
+        task.result = e.message;
+        rm.state = "paused";
+        P.post(pid, { from: "hive", kind: "error", text: `Task ${i + 1} failed: ${e.message}. Fix it or press Resume to retry.` });
+        break;
+      }
+      P.saveRoadmap(project);
+      if (rm.pauseAfter) {
+        rm.pauseAfter = false;
+        rm.state = "paused";
+        P.post(pid, { from: "hive", kind: "system", text: "Paused after this task, as asked." });
+        break;
+      }
+    }
+  } finally {
+    if (t.signal.aborted) rm.state = "cancelled";
+    t.done();
+    P.saveRoadmap(project);
+  }
+}
+
+export function setPauseAfter(pid, on) {
+  const p = P.get(pid);
+  p.roadmap.pauseAfter = !!on;
+  P.saveRoadmap(p);
+}
+
+/** Stop every running AI (used when Hive shuts down). */
+export function stopAll() {
+  for (const set of controllers.values()) for (const c of set) c.abort();
+}
+
+export function cancel(pid) {
+  for (const c of controllers.get(pid) ?? []) c.abort();
+  const p = P.get(pid);
+  for (const x of p.roadmap.tasks) if (x.status === "doing") x.status = "next";
+  if (["running", "planning"].includes(p.roadmap.state)) p.roadmap.state = "cancelled";
+  P.saveRoadmap(p);
+  P.post(pid, { from: "hive", kind: "system", text: "Cancelled." });
+}
+
+// ---- Inbox + autopilot -----------------------------------------------------------
+export function processItem(itemId, agentId) {
+  const item = inbox.getItem(itemId);
+  if (!item) throw new Error("no such inbox item");
+  const agent = A.get(agentId || item.assignedTo) ?? A.boss(1);
+  const project = P.current();
+  inbox.updateItem(item.id, { status: "working", assignedTo: agent.id });
+  const mode = MODES[item.mode] ?? "";
+  P.post(project.id, { from: "hive", to: agent.num, kind: "delegate", text: `Inbox: ${item.title} (${item.mode})` });
+  return runAgent(agent, project, `Process this inbox item in this mode: ${mode}\n\n${inbox.itemText(item)}\n\nWhen finished, summarise what you did.`, { from: "the inbox" })
+    .then((text) => {
+      inbox.updateItem(item.id, { status: "done", result: text.slice(0, 500) });
+      P.post(project.id, { from: agent.num, kind: "msg", text });
+    })
+    .catch((e) => {
+      inbox.updateItem(item.id, { status: "new", result: `failed: ${e.message}` });
+      P.post(project.id, { from: agent.num, kind: "error", text: e.message });
+    });
+}
+
+setInterval(() => {
+  for (const a of A.list()) {
+    if (!a.autopilot || A.status(a).state !== "ready") continue;
+    const next = inbox.listInbox().find((i) => i.status === "new" && (i.assignedTo === a.id || !i.assignedTo));
+    if (next) processItem(next.id, a.id);
+  }
+}, 20_000).unref();

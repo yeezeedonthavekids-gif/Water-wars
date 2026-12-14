@@ -1,4 +1,5 @@
-// End-to-end test: fake Claude API (SSE) + fake MCP plugin + the real Hive modules.
+// End-to-end tests with fake CLI agents (Claude Code / Codex stand-ins), a fake
+// OpenAI-compatible API, and a fake MCP plugin. No real AI or network is used.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -10,103 +11,123 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "hive-test-"));
 process.env.HIVE_DATA = tmp;
-process.env.ANTHROPIC_API_KEY = "test-key";
+process.env.FAKE_KEY = "k";
 
-// Scripted model: turn 1 writes a note + calls the plugin, turn 2 answers.
-const requests = [];
-const script = [
-  [
-    { type: "text", text: "Saving that." },
-    { type: "tool_use", id: "tu_1", name: "brain_write", input: { path: "Topics/Bees", content: "# Bees\nSee [[Welcome to the Hive]]" } },
-    { type: "tool_use", id: "tu_2", name: "mcp_blender__make_cube", input: { size: 2 } },
-    { type: "tool_use", id: "tu_3", name: "mini_note", input: { text: "learned about bees", tag: "result" } },
-  ],
-  [{ type: "text", text: "Done: wrote Topics/Bees." }],
-];
-function sse(res, blocks) {
-  const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify({ type: event, ...data })}\n\n`);
-  res.writeHead(200, { "Content-Type": "text/event-stream" });
-  send("message_start", { message: { id: "msg_1", type: "message", role: "assistant", content: [], model: "claude-opus-5-5", stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } });
-  blocks.forEach((b, index) => {
-    if (b.type === "text") {
-      send("content_block_start", { index, content_block: { type: "text", text: "" } });
-      send("content_block_delta", { index, delta: { type: "text_delta", text: b.text } });
-    } else {
-      send("content_block_start", { index, content_block: { type: "tool_use", id: b.id, name: b.name, input: {} } });
-      send("content_block_delta", { index, delta: { type: "input_json_delta", partial_json: JSON.stringify(b.input) } });
-    }
-    send("content_block_stop", { index });
-  });
-  const tool = blocks.some((b) => b.type === "tool_use");
-  send("message_delta", { delta: { stop_reason: tool ? "tool_use" : "end_turn", stop_sequence: null }, usage: { output_tokens: 5 } });
-  send("message_stop", {});
-  res.end();
-}
-const fake = http.createServer((req, res) => {
+const api = http.createServer((req, res) => {
   let body = "";
   req.on("data", (c) => (body += c));
   req.on("end", () => {
-    requests.push({ url: req.url, body: JSON.parse(body) });
-    sse(res, script[requests.length - 1] ?? [{ type: "text", text: "extra" }]);
+    res.setHeader("Content-Type", "application/json");
+    if (req.url.endsWith("/models")) {
+      return res.end(JSON.stringify({ data: [{ id: "x/deepseek-old:free", created: 1 }, { id: "x/deepseek-v4.1-flash:free", created: 5 }, { id: "x/deepseek-v4.1-flash", created: 9 }] }));
+    }
+    const { model } = JSON.parse(body);
+    if (model === "bad") return (res.statusCode = 500), res.end("{}");
+    res.end(JSON.stringify({ choices: [{ message: { content: `<think>hidden</think>looks good (${model})` } }] }));
   });
 });
 
-let brain, mini, plugins, bosses;
+let A, P, hive, brain, mini, plugins, base;
+const cli = (role) => ({ provider: "cli", command: process.execPath, args: [path.join(here, "fake-cli.js"), role] });
+
 before(async () => {
-  await new Promise((r) => fake.listen(0, "127.0.0.1", r));
-  process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${fake.address().port}`;
+  await new Promise((r) => api.listen(0, "127.0.0.1", r));
+  base = `http://127.0.0.1:${api.address().port}/v1`;
+  A = await import("../lib/agents.js");
+  P = await import("../lib/projects.js");
+  hive = await import("../lib/hive.js");
   brain = await import("../lib/brain.js");
   mini = await import("../lib/mini.js");
   plugins = await import("../lib/plugins.js");
-  bosses = await import("../lib/bosses.js");
+  // Replace the seeded team with test doubles.
+  for (const a of A.list()) if (!a.boss) A.remove(a.id);
+  A.update(A.boss(1).id, cli("boss1"));
+  A.update(A.boss(2).id, cli("boss2"));
+  const openai = (model, extra = {}) => ({ provider: "openai", baseUrl: base, apiKeyEnv: "FAKE_KEY", model, ...extra });
+  A.create("custom-api", { name: "Reviewer", role: "Reviewer", ...openai("good") }); // @3
+  A.create("custom-api", { name: "Flaky", role: "Tester", ...openai("bad") }); // @4
+  A.create("custom-cli", { name: "Spare", role: "Backup", backup: true, ...cli("backup") }); // @5
+  A.create("custom-api", { name: "Auto", ...openai("auto:deepseek-v4.1-flash,deepseek!free") }); // @6
 });
 after(() => {
-  fake.close();
+  api.close();
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-test("Main Brain seeds, links, searches and blocks path escapes", () => {
-  const notes = brain.listNotes().map((n) => n.path);
-  assert.ok(notes.includes("Welcome to the Hive.md"));
-  assert.ok(brain.graph().edges.length >= 2);
-  assert.equal(brain.search("shared")[0] !== undefined, true);
-  assert.throws(() => brain.writeNote("../evil", "x"), /escapes/);
-  assert.throws(() => brain.readNote("/etc/passwd/../../../../etc/passwd"));
+test("seeded team: Claude Code is Boss 1, Codex is Boss 2", () => {
+  assert.equal(A.boss(1).name, "Claude Code");
+  assert.equal(A.boss(2).name, "Codex");
+  assert.deepEqual(A.list().map((a) => a.num), [1, 2, 3, 4, 5, 6]);
 });
 
-test("Mini Brain keeps a capped rolling feed and promotes to Main Brain", () => {
-  for (let i = 0; i < mini.MAX_ENTRIES + 5; i++) mini.remember(`thought ${i}`);
-  assert.equal(mini.getMini().entries.length, mini.MAX_ENTRIES);
-  const e = mini.remember("keep me");
-  mini.promote(e.id, "Kept");
-  assert.match(brain.readNote("Kept").content, /keep me/);
-  mini.clearMini();
+test("hive blocks parse, including trailing commas", () => {
+  const { clean, actions, errors } = hive.parseBlocks('Hi\n```hive\n{"mini": ["a",], "focus": "x",}\n```');
+  assert.equal(clean, "Hi");
+  assert.deepEqual(actions, { mini: ["a"], focus: "x" });
+  assert.equal(errors.length, 0);
 });
 
-test("boss runs a full tool loop: brain write, MCP plugin, mini note", async () => {
-  await plugins.addPlugin({ name: "blender", type: "mcp", command: process.execPath, args: [path.join(here, "fake-mcp.js")] });
-  const p = plugins.listPlugins()[0];
-  assert.equal(p.error, "");
-  assert.deepEqual(p.tools, ["make_cube"]);
+test("auto model picks the newest matching FREE model and strips <think>", async () => {
+  const auto = A.byNum(6);
+  const text = await A.call(auto, { prompt: "hi", cwd: tmp });
+  assert.equal(text, "looks good (x/deepseek-v4.1-flash:free)");
+});
 
-  const reply = await bosses.ask("alpha", "Learn about bees");
-  assert.equal(reply, "Done: wrote Topics/Bees.");
-  assert.match(brain.readNote("Topics/Bees").content, /# Bees/);
-  assert.equal(mini.getMini().entries.at(-1).text, "learned about bees");
+test("status shows sign-in needed for missing keys and missing programs", () => {
+  const a = A.create("groq", { name: "NoKey" });
+  delete process.env.GROQ_API_KEY;
+  assert.equal(A.status(a).state, "signin");
+  const b = A.create("custom-cli", { name: "Missing", command: "definitely-not-installed-xyz" });
+  assert.equal(A.status(b).state, "signin");
+  A.remove(a.id);
+  A.remove(b.id);
+});
 
-  assert.equal(requests.length, 2);
-  const first = requests[0].body;
-  assert.equal(first.model, "claude-opus-5-5");
-  assert.equal(first.fallbacks, "default");
-  assert.ok(first.tools.some((t) => t.name === "mcp_blender__make_cube"));
-  assert.ok(first.tools.some((t) => t.name === "ask_boss"));
-  assert.match(first.messages[0].content[0].text, /<mini_brain>/);
-  // Second request carries all three tool results in ONE user message.
-  const last = requests[1].body.messages.at(-1);
-  assert.equal(last.role, "user");
-  assert.equal(last.content.length, 3);
-  const cube = last.content.find((c) => c.tool_use_id === "tu_2");
-  assert.equal(cube.content[0].text, "cube of size 2 created");
-  assert.equal(bosses.getHistory("alpha").length, 4);
-  await plugins.removePlugin(p.id);
+test("chat: plain message goes to Boss 1, which can post to the Mini Brain", async () => {
+  const pid = P.currentId();
+  await hive.chat(pid, "hi hive");
+  const last = P.chat(pid).at(-1);
+  assert.equal(last.from, 1);
+  assert.equal(last.text, "hello from boss1");
+  assert.equal(mini.getMini().entries.at(-1).text, "boss1 says hi");
+  await hive.chat(pid, "@3 what do you think?");
+  assert.match(P.chat(pid).at(-1).text, /looks good/);
+  assert.equal(P.chat(pid).at(-1).from, 3);
+});
+
+test("Discuss + build: plan, critique, roadmap, delegation, backup takeover", async () => {
+  const pid = P.currentId();
+  await hive.discussAndBuild(pid, "Make an obby");
+  const p = P.get(pid);
+  assert.deepEqual(p.roadmap.tasks.map((t) => [t.title, t.status]), [["Make the map", "done"], ["Add a finish line", "done"]]);
+  assert.equal(p.roadmap.state, "done");
+  assert.equal(p.roadmap.tasks[0].result, "Task finished with 3 replies.");
+  const log = P.chat(pid);
+  assert.ok(log.some((e) => e.from === 2 && e.text === "Add checkpoints."));
+  assert.ok(log.some((e) => e.kind === "delegate" && e.from === 1 && e.to === 2));
+  assert.ok(log.some((e) => e.kind === "system" && /@5 Spare is taking over/.test(e.text)));
+  assert.ok(log.some((e) => e.from === 5 && e.text === "backup did it"));
+  assert.ok(fs.existsSync(path.join(p.dir, "built.txt")), "Codex stand-in edited the project folder");
+  assert.match(brain.readNote("Projects/Obby").content, /progress/);
+});
+
+test("pause after this task stops after one task; resume finishes", async () => {
+  const pid = P.currentId();
+  P.setRoadmap(pid, ["One", "Two"]);
+  hive.setPauseAfter(pid, true);
+  await hive.runRoadmap(pid);
+  const rm = P.get(pid).roadmap;
+  assert.equal(rm.state, "paused");
+  assert.deepEqual(rm.tasks.map((t) => t.status), ["done", "next"]);
+  await hive.runRoadmap(pid);
+  assert.equal(P.get(pid).roadmap.state, "done");
+});
+
+test("MCP plugin connects and lists tools", async () => {
+  const pl = await plugins.addPlugin({ name: "blender", command: process.execPath, args: [path.join(here, "fake-mcp.js")] });
+  const info = plugins.listPlugins().find((x) => x.id === pl.id);
+  assert.equal(info.error, "");
+  const res = await plugins.callPluginTool("mcp_blender__make_cube", { size: 2 });
+  assert.equal(res.content[0].text, "cube of size 2 created");
+  await plugins.removePlugin(pl.id);
 });

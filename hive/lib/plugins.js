@@ -1,7 +1,7 @@
 // PLUGINS: give the hive new abilities.
-//  - "mcp": any MCP server (Blender, filesystem, GitHub, browsers…) over stdio or HTTP.
-//  - "ai":  another AI the bosses can consult (any OpenAI-compatible endpoint: Ollama,
-//           LM Studio, OpenRouter, Groq, …). Keys are read from env vars, never stored.
+// Any MCP server (Blender, filesystem, fetch, GitHub, browsers…) over stdio or HTTP.
+// Every AI in the hive can call plugin tools through its hive block.
+// (Other AIs are not plugins any more: add them to the hive as members.)
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -38,14 +38,6 @@ export const PRESETS = [
     args: ["mcp-server-fetch"],
     notes: "Lets bosses fetch web pages to learn from links in the inbox.",
   },
-  {
-    name: "ollama",
-    type: "ai",
-    baseUrl: "http://localhost:11434/v1",
-    model: "llama3.2",
-    apiKeyEnv: "",
-    notes: "A free local model running in Ollama the bosses can ask for second opinions.",
-  },
 ];
 
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 20) || "plugin";
@@ -61,7 +53,7 @@ export async function addPlugin(cfg) {
   const p = {
     id: id("pl"),
     name: slug(cfg.name),
-    type: cfg.type === "ai" ? "ai" : "mcp",
+    type: "mcp",
     enabled: cfg.enabled !== false,
     transport: cfg.transport === "http" ? "http" : "stdio",
     command: cfg.command || "",
@@ -157,10 +149,6 @@ export function pluginTools(allowed) {
   return out;
 }
 
-export function aiPlugins(allowed) {
-  return plugins.filter((p) => p.enabled && p.type === "ai" && (!allowed || allowed.includes(p.name)));
-}
-
 export async function callPluginTool(name, input) {
   for (const p of plugins) {
     const l = live.get(p.id);
@@ -175,25 +163,4 @@ export async function callPluginTool(name, input) {
     return { content: content.length ? content : [{ type: "text", text: "(no output)" }], isError: !!res.isError };
   }
   throw new Error(`unknown plugin tool ${name}`);
-}
-
-/** Ask another AI (OpenAI-compatible chat completions endpoint). */
-export async function askAI(pluginName, prompt, system) {
-  const p = plugins.find((x) => x.name === pluginName && x.type === "ai" && x.enabled);
-  if (!p) throw new Error(`no enabled AI plugin called ${pluginName}`);
-  const headers = { "Content-Type": "application/json" };
-  if (p.apiKeyEnv) {
-    const key = process.env[p.apiKeyEnv];
-    if (!key) throw new Error(`env var ${p.apiKeyEnv} is not set`);
-    headers.Authorization = `Bearer ${key}`;
-  }
-  const messages = [...(system ? [{ role: "system", content: system }] : []), { role: "user", content: prompt }];
-  const r = await fetch(p.baseUrl.replace(/\/+$/, "") + "/chat/completions", {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ model: p.model, messages }),
-  });
-  if (!r.ok) throw new Error(`${p.name} answered HTTP ${r.status}: ${(await r.text()).slice(0, 300)}`);
-  const j = await r.json();
-  return j.choices?.[0]?.message?.content ?? JSON.stringify(j).slice(0, 2000);
 }

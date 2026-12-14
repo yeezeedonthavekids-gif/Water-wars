@@ -70,28 +70,19 @@ export function removeItem(itemId) {
   emit("inbox.remove", { id: itemId });
 }
 
-const MEDIA = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
-
-/** Content blocks a boss receives when it opens an inbox item. */
-export function itemContent(item) {
-  const head = `Inbox item ${item.id} "${item.title}" (kind: ${item.kind}, mode: ${item.mode})` +
+/** A text description of an inbox item that any AI can use (CLI agents can open the file path). */
+export function itemText(item) {
+  let out = `Inbox item "${item.title}" (kind: ${item.kind})` +
     (item.instructions ? `\nInstructions from the user: ${item.instructions}` : "") +
-    (item.url ? `\nURL: ${item.url}` : "") +
-    (item.file ? `\nFile on disk (usable by plugins such as Blender): ${item.file.path} (${item.file.size} bytes)` : "");
-  const blocks = [{ type: "text", text: head + (item.text ? `\n\n${item.text}` : "") }];
-  if (!item.file) return blocks;
+    (item.url ? `\nLink: ${item.url}` : "") +
+    (item.text ? `\n\n${item.text}` : "");
+  if (!item.file) return out;
+  out += `\nFile: ${item.file.path} (${item.file.size} bytes). Open it from that path if you can (images, PDFs, 3D models).`;
   const ext = path.extname(item.file.name).slice(1).toLowerCase();
-  const buf = fs.readFileSync(item.file.path);
-  if (item.kind === "image" && MEDIA[ext] && buf.length < 5_000_000) {
-    blocks.push({ type: "image", source: { type: "base64", media_type: MEDIA[ext], data: buf.toString("base64") } });
-  } else if (item.kind === "pdf" && buf.length < 30_000_000) {
-    blocks.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: buf.toString("base64") } });
-  } else if (item.kind === "text" || (item.kind === "model3d" && ["obj", "gltf"].includes(ext))) {
-    const s = buf.toString("utf8");
-    const cap = 200_000;
-    blocks.push({ type: "text", text: s.length > cap ? s.slice(0, cap) + `\n…[file continues, ${s.length - cap} more chars]` : s });
-  } else {
-    blocks.push({ type: "text", text: "(binary file: open it with a plugin tool, e.g. Blender, using the path above)" });
+  if (item.kind === "text" || (item.kind === "model3d" && ["obj", "gltf"].includes(ext))) {
+    const s = fs.readFileSync(item.file.path, "utf8");
+    const cap = 50_000;
+    out += `\n\nFile contents:\n${s.length > cap ? s.slice(0, cap) + `\n…[${s.length - cap} more chars, read the file for the rest]` : s}`;
   }
-  return blocks;
+  return out;
 }
