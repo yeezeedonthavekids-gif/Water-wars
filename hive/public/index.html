@@ -41,6 +41,10 @@
       <button id="projectNew" class="ghost" title="New project">＋</button>
     </div>
     <div id="hiveStatus" class="status"><i class="pulse"></i><span></span></div>
+    <button id="usageBtn" class="usage-btn" title="Usage meter: how much each AI has been used today">
+      <svg viewBox="0 0 36 36" class="gauge"><circle cx="18" cy="18" r="15" class="g-bg" /><circle cx="18" cy="18" r="15" class="g-fg" id="gaugeArc" /></svg>
+      <span id="usageText">0 requests</span>
+    </button>
     <div id="focusBar" class="focus" title="The Mini Brain's focus: what the whole hive works toward">🎯 <span id="focusText">no focus set</span></div>
   </header>
 
@@ -58,7 +62,7 @@
             <span class="legend">
               <span><i class="lg boss"></i>Boss</span><span><i class="lg dashed"></i>Backup</span>
               <span><i class="dot working"></i>Working</span><span><i class="dot ready"></i>Ready</span>
-              <span><i class="dot signin"></i>Needs sign-in</span><span><i class="dot off"></i>Off</span>
+              <span><i class="dot signin"></i>Needs sign-in</span><span><i class="dot limited"></i>Resting (limit)</span><span><i class="dot off"></i>Off</span>
             </span>
           </div>
           <svg id="hex" viewBox="0 0 1000 760" role="img" aria-label="The hive: every AI, its job and who it reports to">
@@ -88,6 +92,7 @@
           <div class="glass chat-card">
             <div class="tabs chat-tabs">
               <button data-ctab="team" class="active">Team chat</button>
+              <button data-ctab="huddle">Huddle <i id="huddleLive" class="live-dot" hidden></i></button>
               <button data-ctab="side">Side chats <b id="sideCount" class="count"></b></button>
               <span class="spacer"></span>
               <button id="chatClear" class="ghost small">Clear</button>
@@ -101,6 +106,20 @@
                 <div class="row end">
                   <button id="chatSend" title="Only the AIs picked in To: answer">Send</button>
                   <button id="chatBuild" class="primary" title="Bosses discuss a plan, make a roadmap, then build it task by task">✦ Discuss + build</button>
+                </div>
+              </div>
+            </div>
+            <div class="ctab" id="ctab-huddle" hidden>
+              <div id="huddleChat" class="chat"></div>
+              <div id="huddleThinking" class="thinking"></div>
+              <div class="composer">
+                <div class="to-row"><span class="to-label">Who:</span><div id="huddlePicker" class="to-picker"></div></div>
+                <textarea id="huddleTopic" rows="2" placeholder="What should they talk about? e.g. How do we make stage 3 harder but still fair?"></textarea>
+                <div class="row end">
+                  <label>Rounds <select id="huddleRounds"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label>
+                  <span class="spacer"></span>
+                  <button id="huddleStop" class="danger" hidden>Stop</button>
+                  <button id="huddleStart" class="primary" title="They take turns, each reading what the others said, then Boss 1 sums it up">🗣 Start huddle</button>
                 </div>
               </div>
             </div>
@@ -266,6 +285,9 @@
           <label data-worker>Reports to <select name="lead"><option value="1">Boss 1</option><option value="2">Boss 2</option></select></label>
           <label>Colour <input name="color" type="color" /></label>
         </div>
+        <label>Daily request limit <input name="dailyLimit" type="number" min="0" step="1" placeholder="0 = no limit" /></label>
+        <p class="hint">When an AI reaches its limit (or the provider says it's rate-limited), it rests and backups cover for it. Free tiers have daily caps, e.g. OpenRouter free models allow about 50 requests a day.</p>
+        <div id="agUsage" class="ag-usage"></div>
         <label class="check"><input type="checkbox" name="enabled" /> On</label>
         <label class="check" data-worker><input type="checkbox" name="backup" /> Backup (takes over when someone fails)</label>
         <label class="check"><input type="checkbox" name="autopilot" /> Autopilot (picks up new inbox items)</label>
@@ -277,6 +299,16 @@
       </form>
     </div>
   </aside>
+
+  <dialog id="usageDialog" class="glass wide-dlg">
+    <form method="dialog">
+      <div class="row between"><h3>Usage today</h3><span id="usageDay" class="hint"></span></div>
+      <div id="usageTotals" class="usage-totals"></div>
+      <div id="usageRows" class="usage-rows"></div>
+      <p class="hint">API AIs report exact tokens. Claude Code and Codex use your subscriptions and don't report tokens, so theirs (marked ≈) are estimates. Their limits are the ones in your Claude and ChatGPT plans.</p>
+      <menu><button type="button" id="usageReset" class="danger">Reset counts</button><span class="spacer"></span><button value="close" class="primary">Close</button></menu>
+    </form>
+  </dialog>
 
   <dialog id="projectDialog" class="glass">
     <form method="dialog" id="projectForm">

@@ -63,7 +63,16 @@ Free tiers have daily limits. When one runs out, a **backup** takes over automat
 - **Side chats**: when an AI needs to clarify something or share a thought, it messages a
   teammate privately (e.g. Mistral asks Groq). Read every side chat in the **Side chats**
   tab and **comment**; both AIs see your comment and one replies.
-- **Now working** (left) says what every AI is doing right now, or its job when idle.
+- **Huddle** tab: a group chat where the AIs talk to **each other**. Give a topic, pick who
+  joins and how many rounds; they take turns building on each other's ideas, then Boss 1
+  posts a recap in the team chat and saves the takeaways to the Mini Brain.
+- **Now working** (left) says what every AI is doing right now, or its job when idle, with
+  a small bar for how much of its daily usage it has used.
+- **Usage meter** (top bar): requests and tokens today. Click it for every AI's usage, its
+  daily limit and the last 7 days. Set a **daily request limit** per AI in its Settings
+  (OpenRouter free models default to 50). An AI that reaches its limit, or gets
+  rate-limited by its provider, rests (pink dot) and backups cover for it. Claude Code and
+  Codex don't report tokens, so theirs are estimates.
 - **⚡ Assign jobs**: the bosses give every AI exactly one job for the project (also done
   automatically by Discuss + build). Edit any job by clicking the AI.
 - **Click any hexagon** to open its drawer: a **private chat** with just that AI, its job,

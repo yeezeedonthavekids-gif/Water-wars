@@ -11,6 +11,7 @@ import { spawn, execFile } from "node:child_process";
 import Anthropic from "@anthropic-ai/sdk";
 import { ROOT, DATA_DIR, VAULT_DIR, readJSON, writeJSON, id } from "./store.js";
 import { emit } from "./events.js";
+import * as usage from "./usage.js";
 
 const FILE = "agents.json";
 // The desktop app keeps keys next to its data (HIVE_ENV_FILE); otherwise hive/.env.
@@ -59,6 +60,7 @@ export const PRESETS = {
     baseUrl: "https://openrouter.ai/api/v1",
     apiKeyEnv: "OPENROUTER_API_KEY",
     model: "auto:deepseek!free",
+    dailyLimit: 50,
     help: "Make a free account and key at openrouter.ai/keys. Free models (ending in :free) cost nothing but have daily limits.",
     link: "https://openrouter.ai/keys",
   },
@@ -156,6 +158,7 @@ function fromPreset(presetKey, extra = {}) {
     apiKeyEnv: p.apiKeyEnv ?? "",
     model: p.model ?? "",
     effort: "medium",
+    dailyLimit: p.dailyLimit ?? 0,
     boss: 0,
     lead: 1,
     backup: false,
@@ -171,6 +174,8 @@ if (!agents) {
   agents = SEED.map((s, i) => fromPreset(s.preset, { ...s, num: i + 1 }));
   writeJSON(FILE, agents);
 }
+// AIs saved by older versions get the newer settings' defaults.
+for (const a of agents) a.dailyLimit ??= PRESETS[a.preset]?.dailyLimit ?? 0;
 const save = () => writeJSON(FILE, agents);
 
 // ---- Runtime state ---------------------------------------------------------------
@@ -212,7 +217,7 @@ export function create(presetKey, extra = {}) {
   return a;
 }
 
-const EDITABLE = ["name", "role", "preset", "provider", "command", "args", "baseUrl", "apiKeyEnv", "model", "effort", "lead", "backup", "enabled", "autopilot", "color"];
+const EDITABLE = ["name", "role", "preset", "provider", "command", "args", "baseUrl", "apiKeyEnv", "model", "effort", "lead", "backup", "enabled", "autopilot", "color", "dailyLimit"];
 export function update(agentId, patch) {
   const a = get(agentId);
   if (!a) throw new Error("no such AI");
@@ -287,6 +292,9 @@ export function status(a) {
   if (a.provider === "claude" && !process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_AUTH_TOKEN) {
     return { state: "signin", reason: "Needs ANTHROPIC_API_KEY (paid). Use the Claude Code preset to use your subscription instead." };
   }
+  const used = usage.forDay(a.id).calls;
+  if (a.dailyLimit > 0 && used >= a.dailyLimit) return { state: "limited", reason: `Used all ${a.dailyLimit} of today's requests. Resets tomorrow; backups cover for it.` };
+  if (usage.recentlyLimited(a.id)) return { state: "limited", reason: "Hit its rate limit in the last hour; resting so backups cover for it." };
   return { state: "ready", reason: r.lastError ? `Last error: ${r.lastError}` : "" };
 }
 
@@ -294,19 +302,35 @@ export const isUsable = (a) => ["ready", "working"].includes(status(a).state);
 
 // ---- Calling an agent ------------------------------------------------------------
 export class SignInError extends Error {}
+export class RateLimitError extends Error {}
 
 /** Send one prompt to an agent and get its text reply. */
 export async function call(a, { system, prompt, cwd, signal }) {
   const r = rt(a.id);
+  const started = Date.now();
+  r.lastUsage = null;
+  const track = (ok, text, limited = false) => {
+    const real = r.lastUsage;
+    usage.record(a.id, {
+      ok,
+      limited,
+      tokensIn: real?.in ?? usage.estimateTokens((system ?? "") + prompt),
+      tokensOut: real?.out ?? (ok ? usage.estimateTokens(text) : 0),
+      estimated: !real,
+      ms: Date.now() - started,
+    });
+  };
   try {
     let text;
     if (a.provider === "cli") text = await callCli(a, system ? `${system}\n\n${prompt}` : prompt, cwd, signal);
     else if (a.provider === "claude") text = await callClaude(a, system, prompt, signal);
     else text = await callChat(a, system, prompt, signal);
     r.lastError = "";
+    track(true, text);
     return text.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
   } catch (err) {
     if (signal?.aborted) throw new Error("cancelled");
+    if (!(err instanceof SignInError)) track(false, "", err instanceof RateLimitError);
     if (err instanceof SignInError) r.signin = err.message;
     r.lastError = String(err.message || err).slice(0, 300);
     emit("agent.status", { agent: a.id });
@@ -412,9 +436,10 @@ async function callChat(a, system, prompt, signal) {
     signal: s,
   });
   if (res.status === 401 || res.status === 403) throw new SignInError(`${a.name}: the key in ${a.apiKeyEnv || "(none)"} was rejected.`);
-  if (res.status === 429) throw new Error(`${a.name} hit its free-tier rate limit`);
+  if (res.status === 429) throw new RateLimitError(`${a.name} hit its free-tier rate limit`);
   if (!res.ok) throw new Error(`${a.name} answered HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
   const j = await res.json();
+  if (j.usage) rt(a.id).lastUsage = { in: j.usage.prompt_tokens ?? 0, out: j.usage.completion_tokens ?? 0 };
   const text = j.choices?.[0]?.message?.content;
   if (!text) throw new Error(`${a.name} returned an empty reply`);
   return text;
@@ -436,11 +461,12 @@ async function callClaude(a, system, prompt, signal) {
       ? anthropic.beta.messages.stream({ ...params, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" }, { signal })
       : anthropic.messages.stream(params, { signal });
     const msg = await stream.finalMessage();
+    rt(a.id).lastUsage = { in: (msg.usage?.input_tokens ?? 0) + (msg.usage?.cache_read_input_tokens ?? 0) + (msg.usage?.cache_creation_input_tokens ?? 0), out: msg.usage?.output_tokens ?? 0 };
     if (msg.stop_reason === "refusal") throw new Error(`${a.name} declined: ${msg.stop_details?.explanation ?? "safety policy"}`);
     return msg.content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
   } catch (err) {
     if (err instanceof Anthropic.AuthenticationError) throw new SignInError("The Claude API key was rejected.");
-    if (err instanceof Anthropic.RateLimitError) throw new Error("Claude API rate limit hit");
+    if (err instanceof Anthropic.RateLimitError) throw new RateLimitError("Claude API rate limit hit");
     throw err;
   }
 }

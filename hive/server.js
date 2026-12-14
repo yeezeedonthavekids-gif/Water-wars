@@ -14,6 +14,7 @@ import * as A from "./lib/agents.js";
 import * as P from "./lib/projects.js";
 import * as hive from "./lib/hive.js";
 import * as skills from "./lib/skills.js";
+import * as usage from "./lib/usage.js";
 
 const PORT = Number(process.env.PORT || 4321);
 const HOST = process.env.HIVE_HOST || "127.0.0.1";
@@ -54,6 +55,14 @@ route("POST", "/api/skills/enabled", ({ body }) => (skills.setEnabled(body.path,
 route("DELETE", "/api/skills", ({ query }) => (skills.remove(query.get("path")), { ok: true }));
 // Fire and forget: progress streams over /api/events.
 route("POST", "/api/projects/:id/chat", ({ params, body }) => (hive.chat(params.id, String(body.message || ""), { to: body.to }), { queued: true }));
+route("POST", "/api/projects/:id/huddle", ({ params, body }) => {
+  const topic = String(body.topic || "").trim();
+  if (!topic) throw new Error("Give the huddle a topic.");
+  hive.huddle(params.id, { topic, with: body.with, rounds: body.rounds }).catch(() => {});
+  return { queued: true };
+});
+route("GET", "/api/usage", () => usage.summary(A.list()));
+route("POST", "/api/usage/reset", () => (usage.reset(), { ok: true }));
 route("GET", "/api/projects/:id/threads", ({ params }) => P.pairThreads(params.id));
 route("POST", "/api/projects/:id/comment", ({ params, body }) => {
   if (!/^pair-\d+-\d+$/.test(String(body.thread))) throw new Error("comments are for private chats between AIs");

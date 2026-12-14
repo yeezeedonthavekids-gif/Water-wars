@@ -450,6 +450,44 @@ blockquote { margin: 8px 0; padding: 8px 12px; border-left: 3px solid var(--viol
 @keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; } }
 .intro-skip { position: absolute; bottom: 24px; color: #4d4770; font-size: 11px; letter-spacing: 0.2em; text-transform: uppercase; }
 
+/* ---------- Usage meter */
+.usage-btn { display: flex; align-items: center; gap: 8px; padding: 4px 12px 4px 6px; border-radius: 99px; font-size: 12px; color: var(--dim); }
+.gauge { width: 26px; height: 26px; transform: rotate(-90deg); }
+.gauge circle { fill: none; stroke-width: 4; }
+.g-bg { stroke: rgba(255, 255, 255, 0.08); }
+.g-fg { stroke: var(--cyan); stroke-linecap: round; stroke-dasharray: 94.2; stroke-dashoffset: 94.2; transition: stroke-dashoffset 1s cubic-bezier(0.2, 0.8, 0.2, 1), stroke 0.5s; filter: drop-shadow(0 0 4px var(--cyan)); }
+.usage-btn.warn .g-fg { stroke: var(--warn); filter: drop-shadow(0 0 4px var(--warn)); }
+.usage-btn.bump { animation: bump 0.5s; }
+@keyframes bump { 40% { transform: scale(1.08); box-shadow: 0 0 18px rgba(94, 231, 255, 0.5); } }
+.wide-dlg { width: min(760px, 95vw); }
+.usage-totals { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 8px 0 12px; }
+.usage-totals div { padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); animation: slideIn 0.4s both; }
+.usage-totals b { display: block; font-size: 22px; background: linear-gradient(90deg, var(--honey), var(--violet), var(--cyan)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.usage-totals span { font-size: 11px; color: var(--dim); }
+.usage-rows { display: grid; gap: 6px; max-height: 52vh; overflow: auto; }
+.urow { display: grid; grid-template-columns: 150px 1fr 92px 84px; gap: 12px; align-items: center; padding: 7px 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.03); animation: slideIn 0.35s both; animation-delay: calc(var(--i) * 35ms); }
+.urow .nm { font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--c); }
+.ubar { height: 8px; border-radius: 8px; background: rgba(255, 255, 255, 0.06); overflow: hidden; position: relative; }
+.ubar i { display: block; height: 100%; width: 0; border-radius: 8px; background: linear-gradient(90deg, var(--c), var(--cyan)); box-shadow: 0 0 10px var(--c); transition: width 1s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.ubar.full i { background: linear-gradient(90deg, var(--warn), var(--danger)); }
+.urow small { color: var(--dim); font-size: 11px; display: block; }
+.spark { display: flex; align-items: flex-end; gap: 2px; height: 22px; }
+.spark i { flex: 1; background: var(--c); opacity: 0.55; border-radius: 2px 2px 0 0; min-height: 2px; animation: grow 0.8s cubic-bezier(0.2, 0.8, 0.2, 1) both; transform-origin: bottom; }
+.spark i:last-child { opacity: 1; box-shadow: 0 0 6px var(--c); }
+@keyframes grow { from { transform: scaleY(0); } }
+.ulimit { font-size: 10px; color: var(--danger); }
+.now .meter { grid-column: 2; height: 3px; border-radius: 3px; background: rgba(255, 255, 255, 0.06); overflow: hidden; margin-top: 3px; }
+.now .meter i { display: block; height: 100%; background: var(--c); box-shadow: 0 0 6px var(--c); transition: width 1s; }
+.now .meter.full i { background: var(--danger); }
+.ag-usage { font-size: 12px; color: var(--dim); margin: 4px 0 8px; }
+.dot.limited { background: #ff6b8b; box-shadow: 0 0 8px #ff6b8b; }
+.sdot.limited { fill: #ff6b8b; }
+.hexnode.st-limited { opacity: 0.6; }
+.hexnode.st-limited .hexshape { stroke-dasharray: 3 5; }
+.now li.limited { opacity: 0.7; }
+.now li.limited .what { color: #ff9bb0; }
+.live-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); margin-left: 4px; animation: pulse 1s infinite; }
+
 @media (max-width: 1400px) {
   .hive-grid { grid-template-columns: 210px minmax(0, 1fr) 380px; }
 }
@@ -462,3 +500,5 @@ blockquote { margin: 8px 0; padding: 8px 12px; border-left: 3px solid var(--viol
 @media (prefers-reduced-motion: reduce) {
   *, *::before { animation-duration: 0.01s !important; animation-iteration-count: 1 !important; transition-duration: 0.01s !important; }
 }
+.composer .row label { display: flex; align-items: center; gap: 6px; }
+.composer .row label > select { width: auto; margin: 0; }

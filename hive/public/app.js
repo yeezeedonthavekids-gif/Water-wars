@@ -56,7 +56,7 @@ const agentLabel = (agentId) => {
   return a ? `@${a.num} ${a.name}` : "Boss 1";
 };
 const agentOptions = (selected) => agents.map((a) => `<option value="${a.id}" ${a.id === selected ? "selected" : ""}>@${a.num} ${esc(a.name)}</option>`).join("");
-const STATUS = { ready: "Ready", working: "Working now", signin: "Needs sign-in", off: "Off" };
+const STATUS = { ready: "Ready", working: "Working now", signin: "Needs sign-in", off: "Off", limited: "Resting (hit its limit)" };
 
 async function loadAgents() {
   const r = await api("/api/agents");
@@ -84,6 +84,7 @@ async function loadProjects() {
   if (drawerAgent) refreshDrawerHead();
   if (changed) {
     loadChat();
+    loadHuddle();
     loadSideChats();
   }
 }
@@ -94,17 +95,88 @@ function renderNow() {
   const order = [...agents].sort((a, b) => (b.status === "working") - (a.status === "working") || (a.boss || 99) - (b.boss || 99) || a.num - b.num);
   $("#nowList").innerHTML = order
     .map((a, i) => {
-      const what = a.status === "working" ? a.activity || "working" : a.status === "signin" ? "needs sign-in" : a.status === "off" ? "off" : jobOf(a) ? `idle · job: ${jobOf(a)}` : "idle, ready for a job";
+      const what = a.status === "working" ? a.activity || "working" : a.status === "signin" ? "needs sign-in" : a.status === "off" ? "off" : a.status === "limited" ? "resting: hit its limit" : jobOf(a) ? `idle · job: ${jobOf(a)}` : "idle, ready for a job";
+      const m = meterOf(a);
       const changed = lastActivity.has(a.id) && lastActivity.get(a.id) !== what && a.status === "working";
       lastActivity.set(a.id, what);
       return `<li class="${a.status} ${changed ? "changed" : ""}" data-id="${a.id}" style="--c:${esc(a.color)};--i:${i}" title="${esc(what)}">
         <span class="n">${a.num}</span><span class="who">${esc(a.name)}${a.boss ? ` <span class="hint">· Boss ${a.boss}</span>` : ""}</span>
-        <span class="what">${esc(what)}</span></li>`;
+        <span class="what">${esc(what)}</span>${m ? `<span class="meter ${m.full ? "full" : ""}" title="${esc(m.title)}"><i style="width:${m.pct}%"></i></span>` : ""}</li>`;
     })
     .join("");
   $$("#nowList li").forEach((li) => (li.onclick = () => openDrawer(agents.find((a) => a.id === li.dataset.id))));
   $$("#nowList li").forEach((li) => (li.style.animationDelay = "0s"));
 }
+
+// ---------- Usage meter
+let usageData = null;
+const fmtK = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n));
+function meterOf(a) {
+  const row = usageData?.rows.find((r) => r.id === a.id);
+  if (!row) return null;
+  const used = row.today.calls;
+  if (row.dailyLimit) return { pct: Math.min(100, (100 * used) / row.dailyLimit), full: used >= row.dailyLimit, title: `${used} of ${row.dailyLimit} requests today` };
+  const max = Math.max(1, ...usageData.rows.map((r) => r.today.calls));
+  return used ? { pct: (100 * used) / max, full: false, title: `${used} requests today` } : null;
+}
+async function loadUsage(bump = false) {
+  usageData = await api("/api/usage").catch(() => null);
+  if (!usageData) return;
+  const t = usageData.totals;
+  $("#usageText").textContent = `${t.calls} request${t.calls === 1 ? "" : "s"} · ${fmtK(t.tokens)} tokens`;
+  const capped = usageData.rows.filter((r) => r.dailyLimit);
+  const frac = capped.length ? Math.max(...capped.map((r) => r.today.calls / r.dailyLimit)) : Math.min(1, t.calls / 200);
+  $("#gaugeArc").style.strokeDashoffset = String(94.2 * (1 - Math.min(1, frac)));
+  $("#usageBtn").classList.toggle("warn", frac >= 0.8 || usageData.rows.some((r) => r.limitedRecently));
+  $("#usageBtn").title = capped.length ? `The most-used capped AI is at ${Math.round(frac * 100)}% of its daily limit` : "Usage today";
+  if (bump) {
+    $("#usageBtn").classList.remove("bump");
+    void $("#usageBtn").offsetWidth;
+    $("#usageBtn").classList.add("bump");
+  }
+  renderNow();
+  if ($("#usageDialog").open) renderUsage();
+  if (drawerAgent && drawerAgent !== "new") renderAgentUsage();
+}
+function renderUsage() {
+  const u = usageData;
+  $("#usageDay").textContent = u.day;
+  $("#usageTotals").innerHTML = [
+    [u.totals.calls, "requests today"],
+    [fmtK(u.totals.tokens), "tokens today"],
+    [u.totals.errors, "errors"],
+    [u.totals.limited, "rate limits hit"],
+  ]
+    .map(([v, l], i) => `<div style="animation-delay:${i * 60}ms"><b>${v}</b><span>${l}</span></div>`)
+    .join("");
+  const max = Math.max(1, ...u.rows.map((r) => r.today.calls));
+  const wmax = Math.max(1, ...u.rows.flatMap((r) => r.week));
+  $("#usageRows").innerHTML = u.rows
+    .slice()
+    .sort((x, y) => y.today.calls - x.today.calls || x.num - y.num)
+    .map((r, i) => {
+      const pct = r.dailyLimit ? Math.min(100, (100 * r.today.calls) / r.dailyLimit) : (100 * r.today.calls) / max;
+      const full = r.dailyLimit && r.today.calls >= r.dailyLimit;
+      const tok = r.today.tokensIn + r.today.tokensOut;
+      return `<div class="urow" style="--c:${esc(r.color)};--i:${i}">
+        <span class="nm">@${r.num} ${esc(r.name)}${r.limitedRecently ? '<br><span class="ulimit">rate-limited, resting</span>' : ""}</span>
+        <div><div class="ubar ${full ? "full" : ""}"><i data-w="${pct}"></i></div><small>${r.today.calls}${r.dailyLimit ? ` of ${r.dailyLimit}` : ""} requests${r.today.errors ? ` · ${r.today.errors} failed` : ""}</small></div>
+        <span><b>${r.today.estimated ? "≈" : ""}${fmtK(tok)}</b><small>tokens today</small></span>
+        <span class="spark" title="Last 7 days: ${r.week.join(", ")}">${r.week.map((w, k) => `<i style="height:${Math.max(8, (100 * w) / wmax)}%;animation-delay:${k * 50}ms"></i>`).join("")}</span></div>`;
+    })
+    .join("");
+  requestAnimationFrame(() => $$("#usageRows .ubar i").forEach((i) => (i.style.width = i.dataset.w + "%")));
+}
+function renderAgentUsage() {
+  const row = usageData?.rows.find((r) => r.id === drawerAgent);
+  $("#agUsage").innerHTML = row ? `Today: <b>${row.today.calls}</b>${row.dailyLimit ? ` of ${row.dailyLimit}` : ""} requests · ${row.today.estimated ? "≈" : ""}${fmtK(row.today.tokensIn + row.today.tokensOut)} tokens · last 7 days: ${row.week.reduce((s, x) => s + x, 0)} requests` : "";
+}
+$("#usageBtn").onclick = async () => {
+  await loadUsage();
+  renderUsage();
+  $("#usageDialog").showModal();
+};
+$("#usageReset").onclick = () => confirm("Reset all usage counts?") && api("/api/usage/reset", { method: "POST" }).then(() => loadUsage(), fail);
 
 // ---------- Hex map
 const pos = new Map(); // agent num -> {x, y, r}
@@ -378,6 +450,7 @@ function fillFromPreset(key, keepIdentity) {
   f.elements.model.value = p.provider === "openai" ? p.model ?? "" : "";
   f.elements.claudeModel.value = p.provider === "claude" ? p.model ?? "claude-opus-5-5" : "";
   f.elements.apiKeyEnv.value = p.apiKeyEnv ?? "";
+  if (!keepIdentity) f.elements.dailyLimit.value = p.dailyLimit || "";
   if (!keepIdentity) f.elements.name.value = p.label.split(" (")[0];
   $("#agHelp").innerHTML = `${esc(p.help ?? "")}${p.link ? ` <a href="${esc(p.link)}" target="_blank" rel="noopener">Set it up ↗</a>` : ""}`;
   showProviderFields(p.provider);
@@ -396,6 +469,8 @@ function fillAgentForm(a) {
     f.elements.backup.checked = false;
     f.elements.autopilot.checked = false;
     f.elements.effort.value = "medium";
+    f.elements.dailyLimit.value = presets.openrouter?.dailyLimit ?? "";
+    $("#agUsage").textContent = "";
   } else {
     f.elements.preset.value = a.preset in presets ? a.preset : a.provider === "cli" ? "custom-cli" : "custom-api";
     fillFromPreset(f.elements.preset.value, true);
@@ -407,6 +482,8 @@ function fillAgentForm(a) {
     f.elements.enabled.checked = a.enabled;
     f.elements.backup.checked = a.backup;
     f.elements.autopilot.checked = a.autopilot;
+    f.elements.dailyLimit.value = a.dailyLimit || "";
+    renderAgentUsage();
     f.dataset.provider = a.provider;
     showProviderFields(a.provider);
   }
@@ -440,6 +517,7 @@ $("#agentForm").addEventListener("submit", async (ev) => {
     enabled: f.elements.enabled.checked,
     backup: f.elements.backup.checked,
     autopilot: f.elements.autopilot.checked,
+    dailyLimit: Math.max(0, Math.round(Number(f.elements.dailyLimit.value) || 0)),
   };
   try {
     const key = $("#agKey").value.trim();
@@ -611,7 +689,8 @@ function renderTo() {
   $("#chatInput").placeholder = `Message ${names}…`;
 }
 function renderThinking() {
-  $("#thinking").innerHTML = agents
+  if (!$("#ctab-huddle").hidden) renderHuddlePicker();
+  $("#thinking").innerHTML = $("#huddleThinking").innerHTML = agents
     .filter((a) => a.status === "working")
     .map((a) => `<span style="color:${esc(a.color)}">${esc(a.name)} <i></i><i></i><i></i></span>`)
     .join("");
@@ -643,18 +722,63 @@ $("#chatSend").onclick = () => send("chat");
 $("#chatBuild").onclick = () => send("build");
 $("#chatInput").addEventListener("keydown", (e) => e.key === "Enter" && !e.shiftKey && (e.preventDefault(), send("chat")));
 $("#chatClear").onclick = () => {
-  const thread = !$("#ctab-side").hidden && sideOpen ? sideOpen : "team";
-  if (confirm(thread === "team" ? "Clear this project's team chat?" : "Clear this side chat?")) api(`/api/projects/${currentPid}/chat/clear`, { method: "POST", body: { thread } }).catch(fail);
+  const thread = !$("#ctab-side").hidden && sideOpen ? sideOpen : !$("#ctab-huddle").hidden ? "huddle" : "team";
+  if (confirm(thread === "team" ? "Clear this project's team chat?" : thread === "huddle" ? "Clear the huddle?" : "Clear this side chat?")) api(`/api/projects/${currentPid}/chat/clear`, { method: "POST", body: { thread } }).catch(fail);
 };
 $$("[data-ctab]").forEach(
   (b) =>
     (b.onclick = () => {
       $$("[data-ctab]").forEach((x) => x.classList.toggle("active", x === b));
-      $("#ctab-team").hidden = b.dataset.ctab !== "team";
-      $("#ctab-side").hidden = b.dataset.ctab !== "side";
+      for (const k of ["team", "huddle", "side"]) $(`#ctab-${k}`).hidden = b.dataset.ctab !== k;
       if (b.dataset.ctab === "side") loadSideChats();
+      if (b.dataset.ctab === "huddle") (renderHuddlePicker(), loadHuddle());
     }),
 );
+
+// ---------- Huddle: the AIs talk to each other as a group, in turns
+let huddleSel = null; // null = everyone who's ready
+let huddleLast = null;
+function renderHuddlePicker() {
+  const box = $("#huddlePicker");
+  const ready = agents.filter((a) => ["ready", "working"].includes(a.status));
+  const on = (a) => (huddleSel ? huddleSel.has(a.num) : ready.includes(a)) || a.boss === 1;
+  box.innerHTML = agents
+    .map((a) => `<button data-n="${a.num}" class="${on(a) ? "on" : ""}" style="--c:${esc(a.color)}" ${["ready", "working"].includes(a.status) ? "" : 'disabled title="not available"'}>${esc(a.name)}</button>`)
+    .join("");
+  $$("button", box).forEach(
+    (b) =>
+      (b.onclick = () => {
+        const n = Number(b.dataset.n);
+        huddleSel ??= new Set(ready.map((a) => a.num));
+        huddleSel.has(n) ? huddleSel.delete(n) : huddleSel.add(n);
+        renderHuddlePicker();
+      }),
+  );
+}
+async function loadHuddle() {
+  const log = await api(`/api/projects/${currentPid}/chat?thread=huddle`);
+  const box = $("#huddleChat");
+  box.innerHTML = log.length ? "" : '<p class="hint">A huddle is a group chat where the AIs talk to <b>each other</b>: give a topic, pick who joins, and they take turns building on each other\'s ideas. Boss 1 sums it up in the team chat at the end.</p>';
+  for (const e of log) box.append(chatEntry(e, "huddle"));
+  box.scrollTop = box.scrollHeight;
+}
+$("#huddleStart").onclick = async () => {
+  const topic = $("#huddleTopic").value.trim();
+  if (!topic) return toast("Give the huddle a topic first.");
+  const ready = agents.filter((a) => ["ready", "working"].includes(a.status)).map((a) => a.num);
+  try {
+    await api(`/api/projects/${currentPid}/huddle`, { method: "POST", body: { topic, with: huddleSel ? [...huddleSel] : ready, rounds: Number($("#huddleRounds").value) } });
+    $("#huddleTopic").value = "";
+  } catch (e) {
+    fail(e);
+  }
+};
+$("#huddleStop").onclick = () => api(`/api/projects/${currentPid}/cancel`, { method: "POST" }).catch(fail);
+function huddleState(running) {
+  $("#huddleLive").hidden = !running;
+  $("#huddleStop").hidden = !running;
+  $("#huddleStart").disabled = running;
+}
 
 // ---------- Side chats: private AI-to-AI conversations the user can read and comment on
 let sideOpen = null;
@@ -734,6 +858,7 @@ const refreshAgents = () => {
   agentsTimer = setTimeout(loadAgents, 120);
 };
 let live = false;
+let usageTimer;
 function startEvents() {
   const es = new EventSource("/api/events");
   setTimeout(() => (live = true), 800); // the server replays recent events on connect
@@ -756,6 +881,13 @@ function onEvent(ev) {
           bead(e.from === "hive" ? agents.find((a) => a.boss === 1)?.num : e.from, e.to, { color: "#5ee7ff" });
           feed(`<b>${esc(name(e.from))}</b> → <b>${esc(name(e.to))}</b>: ${esc(clip(e.text, 100))}`);
         }
+      } else if (thread === "huddle") {
+        appendTo($("#huddleChat"), e, thread);
+        if (typeof e.from === "number" && e.kind === "msg") {
+          if (huddleLast && huddleLast !== e.from) bead(e.from, huddleLast, { color: "#7dffb5", dur: 1200 });
+          huddleLast = e.from;
+          feed(`🗣 <b>${esc(name(e.from))}</b>: ${esc(clip(e.text, 90))}`);
+        }
       } else if (drawerAgent && thread === dmThread()) appendTo($("#dmChat"), e, thread);
       else if (thread.startsWith("pair-")) {
         if (typeof e.from === "number" && e.to) {
@@ -770,8 +902,17 @@ function onEvent(ev) {
     case "chat.clear":
       if (ev.project !== currentPid) break;
       if ((ev.thread || "team") === "team") loadChat();
+      else if (ev.thread === "huddle") loadHuddle();
       else if (drawerAgent && ev.thread === dmThread()) loadDm();
       else loadSideChats();
+      break;
+    case "usage.change":
+      clearTimeout(usageTimer);
+      usageTimer = setTimeout(() => loadUsage(true), 400);
+      break;
+    case "huddle.state":
+      if (ev.project === currentPid) huddleState(ev.running);
+      if (!ev.running) huddleLast = null;
       break;
     case "roadmap.change":
     case "projects.change":
@@ -1226,6 +1367,7 @@ const seen = sessionStorage.getItem("hive.intro");
 sessionStorage.setItem("hive.intro", "1");
 const intro = playIntro($("#intro"), { skip: !!seen || new URLSearchParams(location.search).has("nointro") });
 Promise.all([loadAgents(), loadProjects()])
+  .then(() => loadUsage())
   .then(startEvents)
   .catch(fail);
 refreshBadges();

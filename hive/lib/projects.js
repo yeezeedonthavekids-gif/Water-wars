@@ -66,10 +66,11 @@ export function remove(pid) {
 }
 
 // ---- Chat threads: "team" is the shared chat; "dm-<agentId>" is a private chat with one AI;
+// "huddle" is a group discussion where the AIs talk to each other in turns;
 // "pair-<a>-<b>" is a private chat between two AIs (by number), which the user can read and comment on.
 const chats = new Map();
 const chatFile = (pid, thread) => (thread === "team" ? `chat/${pid}.json` : `chat/${pid}-${thread}.json`);
-const safeThread = (t) => (/^(team|dm-[\w-]+|pair-\d+-\d+)$/.test(t || "team") ? t || "team" : "team");
+const safeThread = (t) => (/^(team|huddle|dm-[\w-]+|pair-\d+-\d+)$/.test(t || "team") ? t || "team" : "team");
 export const pairThread = (a, b) => `pair-${Math.min(a, b)}-${Math.max(a, b)}`;
 
 /** Every AI-to-AI private chat in a project, newest first. */

@@ -69,6 +69,7 @@ function threadContext(project, thread, agent) {
   const fmt = (e) => `${who(e.from)}${e.kind === "comment" ? " (comment)" : ""}: ${e.text.slice(0, 500)}`;
   const log = P.chat(project.id, thread).slice(-12).map(fmt).join("\n");
   if (!log) return "";
+  if (thread === "huddle") return `\nTHE HUDDLE (a group discussion; everyone in it reads this)\n${log}\n`;
   if (thread.startsWith("dm-")) return `\nYOUR PRIVATE CHAT WITH THE USER (only you and the user see this)\n${log}\n`;
   const [, a, b] = thread.match(/^pair-(\d+)-(\d+)$/) ?? [];
   const other = A.byNum(Number(a) === agent.num ? b : a);
@@ -524,6 +525,61 @@ export async function comment(pid, thread, text) {
     P.post(pid, { from: agent.num, kind: "error", text: e.message }, thread);
   } finally {
     t.done();
+  }
+}
+
+// ---- Huddle: a group discussion where the AIs talk to each other ------------------
+let huddleRunning = null;
+/**
+ * Everyone picked talks about a topic in turns, each reading what the others said, for a few
+ * rounds. Then Boss 1 sums it up in the team chat and saves the takeaways to the Mini Brain.
+ */
+export function huddle(pid, { topic, with: nums, rounds = 2 } = {}) {
+  const project = P.get(pid);
+  if (!project) throw new Error("no such project");
+  if (huddleRunning) throw new Error("A huddle is already going. Wait for it to finish or press Cancel.");
+  const b1 = A.boss(1);
+  let people = (nums === "all" || !nums?.length ? A.list() : nums.map((n) => A.byNum(n))).filter((a) => a && a.enabled && A.isUsable(a));
+  if (!people.some((a) => a.id === b1.id) && A.isUsable(b1)) people = [b1, ...people];
+  if (people.length < 2) throw new Error("A huddle needs at least two AIs that are ready.");
+  rounds = Math.max(1, Math.min(4, Number(rounds) || 2));
+  huddleRunning = pid;
+  return runHuddle(project, b1, people, topic, rounds);
+}
+
+async function runHuddle(project, b1, people, topic, rounds) {
+  const pid = project.id;
+  P.post(pid, { from: "you", kind: "msg", text: `🗣 Huddle: ${topic}`, toList: people.map((a) => a.num) }, "huddle");
+  P.post(pid, { from: "hive", kind: "system", text: `🗣 Huddle started with ${people.map((a) => a.name).join(", ")} about: ${topic}` });
+  emit("huddle.state", { project: pid, running: true, people: people.map((a) => a.num) });
+  const t = track(pid);
+  try {
+    for (let round = 1; round <= rounds; round++) {
+      for (const a of people) {
+        if (t.signal.aborted) throw new Error("cancelled");
+        const task = `You're in a team HUDDLE (round ${round} of ${rounds}) about: "${topic}".
+Read what the others said in the huddle above and add YOUR view in 1 to 4 sentences, from your role (${a.role}).
+Build on good ideas by name (e.g. "I like Groq's idea, and…"), kindly push back where you disagree, and ask someone a question by name if useful.
+Don't repeat what was already said. If you have nothing new, reply exactly: pass`;
+        try {
+          const text = await runAgent(a, project, task, { depth: 2, signal: t.signal, from: "the huddle", thread: "huddle", noAsk: true, activity: `in the huddle: ${topic.slice(0, 50)}` });
+          if (/^\s*pass\.?\s*$/i.test(text)) P.post(pid, { from: a.num, kind: "system", text: "passes" }, "huddle");
+          else P.post(pid, { from: a.num, kind: "msg", text }, "huddle");
+        } catch (e) {
+          if (t.signal.aborted) throw e;
+          P.post(pid, { from: a.num, kind: "error", text: e.message }, "huddle");
+        }
+      }
+    }
+    const summary = await runAgent(b1, project, `The huddle about "${topic}" is over. Sum it up for the team in a few upbeat bullet points: what you agreed, open questions, and who does what next. Credit good ideas by name. Put the key takeaways in "mini". Do not delegate.`, { depth: 2, signal: t.signal, from: "the huddle", thread: "huddle", noAsk: true, activity: "summing up the huddle" });
+    P.post(pid, { from: b1.num, kind: "msg", text: summary }, "huddle");
+    P.post(pid, { from: b1.num, kind: "msg", text: `🗣 Huddle recap (${topic}):\n${summary}` });
+  } catch (e) {
+    P.post(pid, { from: "hive", kind: "system", text: e.message === "cancelled" ? "Huddle stopped." : `Huddle stopped: ${e.message}` }, "huddle");
+  } finally {
+    huddleRunning = null;
+    t.done();
+    emit("huddle.state", { project: pid, running: false });
   }
 }
 

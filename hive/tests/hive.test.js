@@ -23,10 +23,11 @@ const api = http.createServer((req, res) => {
     }
     const { model, messages } = JSON.parse(body);
     if (model === "bad") return (res.statusCode = 500), res.end("{}");
+    if (model === "limited") return (res.statusCode = 429), res.end("{}");
     if (messages.at(-1).content.includes("reusable SKILL")) {
       return res.end(JSON.stringify({ choices: [{ message: { content: '{"name": "Always add checkpoints", "applies_to": "builder", "when": "making obby stages", "rules": ["Put a checkpoint at the start of every stage"]}' } }] }));
     }
-    res.end(JSON.stringify({ choices: [{ message: { content: `<think>hidden</think>looks good (${model})` } }] }));
+    res.end(JSON.stringify({ choices: [{ message: { content: `<think>hidden</think>looks good (${model})` } }], usage: { prompt_tokens: 11, completion_tokens: 7 } }));
   });
 });
 
@@ -170,6 +171,45 @@ test("AIs chat privately with each other; the user can read and comment", async 
   assert.deepEqual(after.at(-2), { ...after.at(-2), from: "you", kind: "comment" });
   assert.equal(after.at(-1).from, 1);
   assert.match(hive.buildPrompt(A.boss(1), P.get(pid), "x", { thread: "pair-1-3" }), /PRIVATE CHAT WITH @3 Reviewer[\s\S]*you \(comment\): Also ask about difficulty/);
+});
+
+test("huddle: the picked AIs talk to each other in turns, then Boss 1 sums it up", async () => {
+  const pid = P.currentId();
+  assert.throws(() => hive.huddle(pid, { topic: "x", with: [99] }), /at least two/);
+  await hive.huddle(pid, { topic: "How hard should stage 3 be?", with: [3], rounds: 2 });
+  const log = P.chat(pid, "huddle");
+  assert.deepEqual(log.map((e) => e.from), ["you", 1, 3, 1, 3, 1]);
+  assert.equal(log[2].text, "looks good (good)");
+  assert.match(P.chat(pid).at(-1).text, /^🗣 Huddle recap \(How hard should stage 3 be\?\)/);
+  assert.match(hive.buildPrompt(A.byNum(3), P.get(pid), "x", { thread: "huddle" }), /THE HUDDLE[\s\S]*How hard should stage 3 be/);
+});
+
+test("usage meter: counts requests and tokens, and rests AIs that hit limits", async () => {
+  const usage = await import("../lib/usage.js");
+  const r = A.byNum(3);
+  const before = usage.forDay(r.id);
+  await A.call(r, { prompt: "hi" });
+  const after = usage.forDay(r.id);
+  assert.equal(after.calls, before.calls + 1);
+  assert.equal(after.tokensIn - before.tokensIn, 11, "real token counts from the API");
+  assert.equal(after.tokensOut - before.tokensOut, 7);
+  const b1 = A.boss(1);
+  assert.ok(usage.forDay(b1.id).calls > 0 && usage.forDay(b1.id).estimated, "CLI usage is estimated");
+  // A daily limit rests the AI for the day, so backups take over.
+  A.update(r.id, { dailyLimit: after.calls });
+  assert.equal(A.status(A.byNum(3)).state, "limited");
+  assert.equal(A.isUsable(A.byNum(3)), false);
+  A.update(r.id, { dailyLimit: 0 });
+  assert.equal(A.status(A.byNum(3)).state, "ready");
+  // Hitting a rate limit (HTTP 429) rests it for an hour.
+  const lim = A.create("custom-api", { name: "Limited", provider: "openai", baseUrl: base, apiKeyEnv: "FAKE_KEY", model: "limited" });
+  await assert.rejects(A.call(lim, { prompt: "hi" }), /rate limit/);
+  assert.equal(A.status(lim).state, "limited");
+  assert.equal(usage.forDay(lim.id).limited, 1);
+  const sum = usage.summary(A.list());
+  assert.ok(sum.totals.calls > 5);
+  assert.equal(sum.rows.find((x) => x.id === lim.id).limitedRecently, true);
+  A.remove(lim.id);
 });
 
 test("a critique becomes a skill that the matching AIs follow", async () => {
