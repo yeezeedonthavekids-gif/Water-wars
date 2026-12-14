@@ -38,7 +38,7 @@ You still need step 2 below (Claude Code and Codex installed and logged in) for 
    ```
 3. Get free keys for the helpers (each takes about a minute) and paste them into the app
    (click an AI → **Paste key**), or copy `.env.example` to `.env` and fill it in:
-   OpenRouter, Mistral, Gemini, Groq. Optional: `npm i -g @google/gemini-cli` and run `gemini` to log in.
+   OpenRouter (also powers the free Mistral and DeepSeek hexagons), Gemini, Groq. Optional: `npm i -g @google/gemini-cli` and run `gemini` to log in.
 4. Start it:
    ```bash
    cd hive

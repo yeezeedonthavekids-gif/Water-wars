@@ -65,15 +65,15 @@ export const PRESETS = {
     link: "https://openrouter.ai/keys",
   },
   mistral: {
-    label: "Mistral (free Experiment plan)",
+    label: "Mistral (direct API, may need pay-as-you-go)",
     provider: "openai",
     baseUrl: "https://api.mistral.ai/v1",
     apiKeyEnv: "MISTRAL_API_KEY",
     model: "mistral-medium-latest",
     // The free Experiment plan doesn't include every model; Hive steps down until one works.
     fallbackModels: ["mistral-small-latest", "open-mistral-nemo", "ministral-8b-latest"],
-    planHelp: "In console.mistral.ai open Billing (or Plans), pick the free Experiment plan and verify your phone. The same key then works.",
-    help: "Sign up at console.mistral.ai, choose the free Experiment plan, verify your phone, and create a key under API Keys (not Codestral).",
+    planHelp: "Mistral's Free plan now needs \"API pay-as-you-go\" turned on (Admin → Subscription) before keys work, which bills per use. To stay free, switch this AI to \"OpenRouter free models\" with the model auto:mistral!free.",
+    help: "Create a key at console.mistral.ai under API Keys (not Codestral). On Mistral's Free plan the API also needs pay-as-you-go turned on (paid per use). For free Mistral models, use \"OpenRouter free models\" with the model auto:mistral!free instead.",
     link: "https://console.mistral.ai/api-keys",
   },
   gemini: {
@@ -138,7 +138,7 @@ const SEED = [
   { boss: 2, name: "Codex", role: "Lead Builder", preset: "codex", color: "#5bd1a8" },
   { name: "DeepSeek", role: "Builder", preset: "openrouter", model: "auto:deepseek-v4.1-flash,deepseek-v4,deepseek!free", lead: 2, color: "#5b8cff" },
   { name: "Qwen Coder", role: "Tester", preset: "openrouter", model: "auto:qwen3-coder,qwen3,qwen!free", lead: 2, color: "#b388ff" },
-  { name: "Mistral", role: "Reviewer", preset: "mistral", lead: 1, color: "#ff8a3d" },
+  { name: "Mistral", role: "Reviewer", preset: "openrouter", model: "auto:mistral!free", lead: 1, color: "#ff8a3d" }, // Mistral's own API now needs pay-as-you-go
   { name: "Gemini Flash", role: "Researcher", preset: "gemini", lead: 1, color: "#4fc3f7" },
   { name: "Groq", role: "Critic", preset: "groq", lead: 1, color: "#ff5fa2" },
   { name: "Gemini CLI", role: "Side helper", preset: "gemini-cli", lead: 2, color: "#7ee081" },
