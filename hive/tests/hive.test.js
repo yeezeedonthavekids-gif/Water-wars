@@ -132,6 +132,46 @@ test("private chat with one AI stays out of the team chat", async () => {
   assert.match(hive.buildPrompt(b2, P.get(pid), "x", { thread: `dm-${b2.id}` }), /YOUR PRIVATE CHAT WITH THE USER[\s\S]*how is it going\?/);
 });
 
+test("team chat 'to' picks who answers; 'all' reaches everyone who is on", () => {
+  assert.deepEqual(hive.recipients("hi", undefined).map((a) => a.num), [1]);
+  assert.deepEqual(hive.recipients("hi", [3, 2]).map((a) => a.num).sort(), [2, 3]);
+  assert.deepEqual(hive.recipients("hi @4", [3]).map((a) => a.num).sort(), [3, 4]);
+  assert.ok(hive.recipients("hi", "all").length >= 5);
+  assert.match(hive.buildPrompt(A.byNum(3), P.current(), "x", { audience: "@3 Reviewer" }), /The user sent this to: @3 Reviewer/);
+});
+
+test("each AI shows a short line saying what it's working on", () => {
+  assert.equal(hive.describeActivity("Playtest stage 2\nmore details"), "Playtest stage 2");
+  assert.equal(hive.describeActivity("x", { activity: "giving every AI a job" }), "giving every AI a job");
+  assert.match(hive.describeActivity("Is the map fun?", { thread: "pair-1-3", agent: A.boss(1) }), /^private chat with Reviewer: Is the map fun\?/);
+  const id = A.byNum(3).id;
+  A.setBusy(id, true, "critiquing the game");
+  assert.equal(A.publicList().find((a) => a.id === id).activity, "critiquing the game");
+  assert.equal(A.publicList().find((a) => a.id === id).status, "working");
+  A.setBusy(id, false, "critiquing the game");
+  assert.equal(A.publicList().find((a) => a.id === id).activity, "");
+});
+
+test("bosses are told to stay positive, and everyone to be kind", () => {
+  assert.match(hive.buildPrompt(A.boss(1), P.current(), "x", {}), /keep EVERY message positive/);
+  assert.match(hive.buildPrompt(A.byNum(3), P.current(), "x", {}), /TEAM SPIRIT/);
+  assert.doesNotMatch(hive.buildPrompt(A.byNum(3), P.current(), "x", {}), /keep EVERY message positive/);
+});
+
+test("AIs chat privately with each other; the user can read and comment", async () => {
+  const pid = P.currentId();
+  await hive.chat(pid, "ASK TEST: is the map fun?");
+  assert.equal(P.chat(pid).at(-1).text, "Thanks @3, great point!");
+  const pair = P.chat(pid, "pair-1-3");
+  assert.deepEqual(pair.map((e) => [e.from, e.text]), [[1, "Is the map fun?"], [3, "looks good (good)"]]);
+  assert.deepEqual(P.pairThreads(pid).map((t) => [t.thread, t.a, t.b, t.count]), [["pair-1-3", 1, 3, 2]]);
+  await hive.comment(pid, "pair-1-3", "Also ask about difficulty");
+  const after = P.chat(pid, "pair-1-3");
+  assert.deepEqual(after.at(-2), { ...after.at(-2), from: "you", kind: "comment" });
+  assert.equal(after.at(-1).from, 1);
+  assert.match(hive.buildPrompt(A.boss(1), P.get(pid), "x", { thread: "pair-1-3" }), /PRIVATE CHAT WITH @3 Reviewer[\s\S]*you \(comment\): Also ask about difficulty/);
+});
+
 test("a critique becomes a skill that the matching AIs follow", async () => {
   const pid = P.currentId();
   const skills = await import("../lib/skills.js");

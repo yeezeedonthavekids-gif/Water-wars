@@ -4,217 +4,281 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Hive</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐝</text></svg>" />
+  <link rel="icon" href="/icon.svg" />
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
-  <header>
-    <div class="brand">🐝 <b>Hive</b></div>
-    <nav>
-      <button data-tab="hive" class="active">Hive</button>
-      <button data-tab="inbox">Inbox <span id="inboxCount" class="pill"></span></button>
-      <button data-tab="brain">Main Brain</button>
-      <button data-tab="mini">Mini Brain</button>
-      <button data-tab="plugins">Plugins</button>
-    </nav>
-    <div id="focusBar" title="The Mini Brain's focus: what the whole hive is working on">🎯 <span id="focusText">no focus set</span></div>
+  <canvas id="space" aria-hidden="true"></canvas>
+
+  <!-- Startup: warp through the stars, the hive assembles, the logo lights up. Click to skip. -->
+  <div id="intro" aria-hidden="true">
+    <canvas id="warp"></canvas>
+    <svg class="intro-logo" viewBox="-120 -120 240 240">
+      <defs>
+        <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd36b" /><stop offset=".5" stop-color="#b48cff" /><stop offset="1" stop-color="#5ee7ff" /></linearGradient>
+      </defs>
+      <g class="intro-cells"></g>
+    </svg>
+    <div class="intro-word"><span>H</span><span>I</span><span>V</span><span>E</span></div>
+    <div class="intro-sub">every mind, one brain</div>
+    <div class="intro-skip">click to skip</div>
+  </div>
+
+  <aside class="rail">
+    <div class="rail-logo" title="Hive"><svg viewBox="-12 -12 24 24"><polygon points="0,-10 8.7,-5 8.7,5 0,10 -8.7,5 -8.7,-5" /></svg></div>
+    <button data-view="hive" class="active" title="Hive"><span>⬡</span><small>Hive</small></button>
+    <button data-view="brain" title="Main Brain"><span>✺</span><small>Brain</small></button>
+    <button data-view="mini" title="Mini Brain"><span>◌</span><small>Mini</small></button>
+    <button data-view="inbox" title="Inbox"><span>⇣</span><small>Inbox</small><b id="inboxCount" class="count"></b></button>
+    <button data-view="addons" title="Add-ons"><span>✚</span><small>Add-ons</small></button>
+  </aside>
+
+  <header class="top">
+    <div class="brand">HIVE</div>
+    <div class="proj">
+      <select id="projectSel" title="Project"></select>
+      <button id="projectEdit" class="ghost" title="Project settings">✎</button>
+      <button id="projectNew" class="ghost" title="New project">＋</button>
+    </div>
+    <div id="hiveStatus" class="status"><i class="pulse"></i><span></span></div>
+    <div id="focusBar" class="focus" title="The Mini Brain's focus: what the whole hive works toward">🎯 <span id="focusText">no focus set</span></div>
   </header>
 
   <main>
     <!-- HIVE -->
-    <section id="tab-hive" class="tab active">
-      <div class="hive-layout">
-        <div class="panel hive-panel">
-          <div class="hive-top">
-            <select id="projectSel" title="Project"></select>
-            <button id="projectEdit" title="Project settings">✎</button>
-            <button id="projectNew" title="New project">＋ Project</button>
-            <span id="hiveStatus" class="hint"></span>
+    <section id="view-hive" class="view active">
+      <div class="hive-grid">
+        <aside class="glass now-card">
+          <h3>Now working</h3>
+          <ul id="nowList" class="now"></ul>
+        </aside>
+        <div class="glass map-card">
+          <div class="map-tools">
+            <button id="assignJobs" title="The bosses give every AI one job for this project">⚡ Assign jobs</button>
+            <span class="legend">
+              <span><i class="lg boss"></i>Boss</span><span><i class="lg dashed"></i>Backup</span>
+              <span><i class="dot working"></i>Working</span><span><i class="dot ready"></i>Ready</span>
+              <span><i class="dot signin"></i>Needs sign-in</span><span><i class="dot off"></i>Off</span>
+            </span>
           </div>
-          <svg id="hex" viewBox="0 0 1000 760" role="img" aria-label="The hive: every AI and who it reports to"></svg>
-          <div class="legend">
-            <span><i class="lg boss"></i> Boss</span>
-            <span><i class="lg"></i> Member</span>
-            <span><i class="lg dashed"></i> Backup</span>
-            <span><i class="dot working"></i> Working now</span>
-            <span><i class="dot ready"></i> Ready</span>
-            <span><i class="dot signin"></i> Needs sign-in</span>
-            <span><i class="dot off"></i> Off</span>
-            <span class="hint">Click an AI to see its role or change how it works, or type <b>@number</b> in the chat to talk to just that one.</span>
-          </div>
+          <svg id="hex" viewBox="0 0 1000 760" role="img" aria-label="The hive: every AI, its job and who it reports to">
+            <defs>
+              <radialGradient id="hexFill" cx=".5" cy=".35" r=".75"><stop offset="0" stop-color="#2a1f4d" /><stop offset="1" stop-color="#0d0a1c" /></radialGradient>
+              <radialGradient id="bossFill" cx=".5" cy=".35" r=".75"><stop offset="0" stop-color="#3b2a12" /><stop offset="1" stop-color="#140d05" /></radialGradient>
+              <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="5" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter>
+              <filter id="beadGlow" x="-200%" y="-200%" width="500%" height="500%"><feGaussianBlur stdDeviation="3" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter>
+            </defs>
+            <g id="hexEdges"></g><g id="hexBeads"></g><g id="hexNodes"></g>
+          </svg>
+          <ol id="feed" class="feed" aria-live="polite"></ol>
         </div>
+
         <div class="side">
-          <div class="panel roadmap-panel">
+          <div class="glass roadmap-card">
             <div class="row between"><h3>Roadmap</h3><span id="rmState" class="badge"></span></div>
             <p id="rmCurrent" class="hint"></p>
+            <div class="rm-bar"><i id="rmProgress"></i></div>
             <ol id="roadmap" class="roadmap"></ol>
             <div class="row">
               <button id="rmPause">Pause after this task</button>
-              <button id="rmResume">Resume</button>
+              <button id="rmResume" class="primary">Resume</button>
               <button id="rmCancel" class="danger">Cancel</button>
             </div>
           </div>
-          <div class="panel chat-panel">
-            <div class="row between"><h3>Team chat</h3><button id="chatClear" class="small" title="Clear this project's chat">Clear</button></div>
-            <div id="chat" class="chat"></div>
-            <textarea id="chatInput" rows="3" placeholder="Tell the hive what to make… (@3 talks to just that one)"></textarea>
-            <div class="row end">
-              <button id="chatSend" title="Ask Boss 1, or whoever you @mention">Send</button>
-              <button id="chatBuild" class="primary" title="Bosses discuss a plan, make a roadmap, then build it task by task">Discuss + build</button>
+          <div class="glass chat-card">
+            <div class="tabs chat-tabs">
+              <button data-ctab="team" class="active">Team chat</button>
+              <button data-ctab="side">Side chats <b id="sideCount" class="count"></b></button>
+              <span class="spacer"></span>
+              <button id="chatClear" class="ghost small">Clear</button>
+            </div>
+            <div class="ctab" id="ctab-team">
+              <div id="chat" class="chat"></div>
+              <div id="thinking" class="thinking"></div>
+              <div class="composer">
+                <div class="to-row"><span class="to-label">To:</span><div id="toPicker" class="to-picker"></div></div>
+                <textarea id="chatInput" rows="2" placeholder="Tell the hive what to make…"></textarea>
+                <div class="row end">
+                  <button id="chatSend" title="Only the AIs picked in To: answer">Send</button>
+                  <button id="chatBuild" class="primary" title="Bosses discuss a plan, make a roadmap, then build it task by task">✦ Discuss + build</button>
+                </div>
+              </div>
+            </div>
+            <div class="ctab" id="ctab-side" hidden>
+              <p class="hint">Private chats between AIs, when one asks another to clarify something or share a thought. You can read them all and comment.</p>
+              <ul id="sideList" class="side-list"></ul>
+              <div id="sideThread" hidden>
+                <div class="row"><button id="sideBack" class="ghost small">← All side chats</button><b id="sideTitle"></b></div>
+                <div id="sideChat" class="chat"></div>
+                <div class="composer">
+                  <textarea id="sideInput" rows="2" placeholder="Comment on this chat. Both AIs will see it (@number picks who replies)"></textarea>
+                  <div class="row end"><button id="sideSend" class="primary">Comment</button></div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
       </div>
-      <div class="panel feed-panel">
-        <h3>Live activity</h3>
-        <ol id="feed" class="feed"></ol>
+    </section>
+
+    <!-- MAIN BRAIN: the vault as a galaxy -->
+    <section id="view-brain" class="view brain-view">
+      <canvas id="galaxy"></canvas>
+      <div class="glass brain-list">
+        <div class="row"><input id="brainSearch" placeholder="Search the Main Brain…" /><button id="newNote" title="New note">＋</button></div>
+        <ul id="noteList" class="notes"></ul>
+        <p class="hint" id="vaultPath"></p>
+      </div>
+      <div class="glass reader" id="reader" hidden>
+        <div class="row">
+          <input id="notePath" placeholder="Folder/Note name.md" />
+          <button id="toggleEdit">Edit</button>
+          <button id="saveNote" class="primary" hidden>Save</button>
+          <button id="deleteNote" class="danger" title="Delete note">🗑</button>
+          <button id="closeReader" class="ghost" title="Close">✕</button>
+        </div>
+        <div id="noteView" class="md"></div>
+        <textarea id="noteEdit" hidden></textarea>
+        <p class="hint" id="backlinks"></p>
+      </div>
+      <button id="galaxyGear" class="glass gear" title="Galaxy settings">⚙</button>
+      <div class="glass galaxy-settings" id="galaxySettings" hidden></div>
+      <div class="galaxy-foot"><span id="galaxyStats"></span><span>Left drag to spin any way · right drag to move · scroll to zoom · click a star to open its note</span></div>
+    </section>
+
+    <!-- MINI BRAIN -->
+    <section id="view-mini" class="view">
+      <div class="narrow">
+        <div class="glass">
+          <h3>Focus</h3>
+          <p class="hint">One line the whole hive works toward. Every AI sees it on every turn.</p>
+          <div class="row"><input id="focusInput" placeholder="e.g. Ship stage 3 of the obby" /><button id="focusSave" class="primary">Set</button></div>
+        </div>
+        <div class="glass">
+          <h3>Working memory <span class="hint">· shared short-term thoughts, the newest 60 stay, older ones fade</span></h3>
+          <div class="row"><input id="miniInput" placeholder="Add a thought for the hive…" /><button id="miniAdd">Add</button><button id="miniClear" class="danger">Clear</button></div>
+          <ul id="miniList" class="list"></ul>
+        </div>
       </div>
     </section>
 
     <!-- INBOX -->
-    <section id="tab-inbox" class="tab">
-      <div class="panel">
-        <h3>Feed the hive</h3>
-        <p class="hint">Drop in anything: notes, links, PDFs, images, 3D models (.glb .obj .blend…), code, datasets.</p>
-        <div id="drop" class="drop">Drop files here or <label class="link">browse<input id="fileInput" type="file" multiple hidden /></label></div>
-        <div class="row">
-          <input id="inTitle" placeholder="Title (optional)" />
-          <input id="inUrl" placeholder="Link (optional)" />
-        </div>
-        <textarea id="inText" rows="4" placeholder="Paste text, or tell the boss what to do with it…"></textarea>
-        <div class="row">
-          <label>Give to <select id="inBoss"></select></label>
-          <label>Mode
-            <select id="inMode"><option value="learn">Learn</option><option value="build">Build</option><option value="experiment">Experiment</option></select>
-          </label>
-          <label class="check"><input type="checkbox" id="inNow" checked /> start now</label>
-          <button id="inSend" class="primary">Send to hive</button>
-        </div>
-        <div id="pendingFiles" class="hint"></div>
-      </div>
-      <div class="panel"><h3>Inbox</h3><ul id="inboxList" class="list"></ul></div>
-    </section>
-
-    <!-- MAIN BRAIN -->
-    <section id="tab-brain" class="tab">
-      <div class="brain-layout">
-        <aside class="panel">
-          <div class="row"><input id="brainSearch" placeholder="Search the Main Brain…" /><button id="newNote" title="New note">＋</button></div>
-          <p class="hint" id="vaultPath"></p>
-          <ul id="noteList" class="list notes"></ul>
-        </aside>
-        <div class="panel note-panel">
+    <section id="view-inbox" class="view">
+      <div class="narrow">
+        <div class="glass">
+          <h3>Feed the hive</h3>
+          <p class="hint">Drop anything: notes, links, PDFs, images, 3D models, code, datasets. Everything is also filed into the Main Brain automatically.</p>
+          <div id="drop" class="drop"><div class="drop-ring"></div><span>Drop files here or <label class="link">browse<input id="fileInput" type="file" multiple hidden /></label></span></div>
+          <div class="row"><input id="inTitle" placeholder="Title (optional)" /><input id="inUrl" placeholder="Link (optional)" /></div>
+          <textarea id="inText" rows="3" placeholder="Paste text, or say what to do with it…"></textarea>
           <div class="row">
-            <input id="notePath" placeholder="Folder/Note name.md" />
-            <button id="toggleEdit">Edit</button>
-            <button id="saveNote" class="primary" hidden>Save</button>
-            <button id="deleteNote" class="danger">Delete</button>
+            <label>Give to <select id="inBoss"></select></label>
+            <label>Mode <select id="inMode"><option value="learn">Learn</option><option value="build">Build</option><option value="experiment">Experiment</option></select></label>
+            <label class="check"><input type="checkbox" id="inNow" checked /> start now</label>
+            <span class="spacer"></span>
+            <button id="inSend" class="primary">Send to hive</button>
           </div>
-          <div id="noteView" class="md"></div>
-          <textarea id="noteEdit" hidden></textarea>
-          <p class="hint" id="backlinks"></p>
+          <div id="pendingFiles" class="hint"></div>
         </div>
-        <div class="panel graph-panel">
-          <h3>Graph</h3>
-          <canvas id="graph"></canvas>
-        </div>
+        <div class="glass"><h3>Inbox</h3><ul id="inboxList" class="list"></ul></div>
       </div>
     </section>
 
-    <!-- MINI BRAIN -->
-    <section id="tab-mini" class="tab">
-      <div class="panel">
-        <h3>Focus</h3>
-        <p class="hint">One line the whole hive works toward. Both bosses see it on every turn.</p>
-        <div class="row"><input id="focusInput" placeholder="e.g. Learn everything about procedural 3D terrain" /><button id="focusSave" class="primary">Set</button></div>
-      </div>
-      <div class="panel">
-        <h3>Working memory <span class="hint">(shared, the newest <span id="miniMax"></span> thoughts; older ones fade)</span></h3>
-        <div class="row"><input id="miniInput" placeholder="Add a thought for the hive…" /><button id="miniAdd">Add</button><button id="miniClear" class="danger">Clear</button></div>
-        <ul id="miniList" class="list"></ul>
-      </div>
-    </section>
-
-    <!-- PLUGINS -->
-    <section id="tab-plugins" class="tab">
-      <div class="panel">
-        <h3>Quick add</h3>
-        <div id="presets" class="presets"></div>
-      </div>
-      <div class="panel">
-        <h3>Custom MCP plugin</h3>
-        <p class="hint">Plugins give every AI in the hive extra tools. To add another AI, use <b>＋ Add</b> on the Hive map instead.</p>
-        <div class="row"><input id="plName" placeholder="name (e.g. blender)" /></div>
-        <div id="plMcp">
-          <div class="row">
-            <label>Transport <select id="plTransport"><option value="stdio">stdio (local command)</option><option value="http">HTTP (URL)</option></select></label>
-            <input id="plCommand" placeholder="command (e.g. uvx)" />
-            <input id="plArgs" placeholder="args (e.g. blender-mcp)" />
-            <input id="plUrl" placeholder="https://…/mcp" hidden />
-          </div>
+    <!-- ADD-ONS: shared skills + plugins every AI can use -->
+    <section id="view-addons" class="view">
+      <div class="narrow wide">
+        <div class="glass">
+          <div class="row between"><h3>Skills <span class="hint">· know-how every AI follows. Critique an answer and the hive writes a new one.</span></h3><button id="skillNew">＋ Skill</button></div>
+          <ul id="skillList" class="skills"></ul>
         </div>
-        <button id="plAdd" class="primary">Add plugin</button>
+        <div class="glass">
+          <h3>Plug-ins <span class="hint">· tools all AIs share (MCP servers). One click to add.</span></h3>
+          <div id="presets" class="catalog"></div>
+        </div>
+        <div class="glass">
+          <h3>Installed</h3>
+          <ul id="pluginList" class="list"></ul>
+          <details class="custom">
+            <summary>Add a custom MCP plug-in</summary>
+            <div class="row"><input id="plName" placeholder="name (e.g. unity)" />
+              <select id="plTransport"><option value="stdio">local command</option><option value="http">URL</option></select>
+              <input id="plCommand" placeholder="command (e.g. uvx)" /><input id="plArgs" placeholder="args" /><input id="plUrl" placeholder="https://…/mcp" hidden />
+              <button id="plAdd" class="primary">Add</button></div>
+          </details>
+          <p class="hint">Want another AI on the team instead? Click the <b>＋</b> hexagon on the Hive map.</p>
+        </div>
       </div>
-      <div class="panel"><h3>Installed</h3><ul id="pluginList" class="list"></ul></div>
     </section>
   </main>
 
-  <dialog id="agentDialog">
-    <form method="dialog" id="agentForm">
-      <h3 id="agTitle"></h3>
-      <p id="agStatus" class="hint"></p>
-      <div class="grid2">
-        <label>Name <input name="name" required /></label>
-        <label>Role <input name="role" list="roles" /></label>
+  <!-- AI drawer: private chat + settings for one AI -->
+  <aside id="drawer" class="drawer glass" aria-hidden="true">
+    <div class="drawer-head">
+      <svg class="avatar" viewBox="-50 -50 100 100"><polygon points="0,-44 38,-22 38,22 0,44 -38,22 -38,-22" /><text y="10" id="dvNum"></text></svg>
+      <div class="grow">
+        <h2 id="dvName"></h2>
+        <div id="dvStatus" class="hint"></div>
       </div>
-      <datalist id="roles">
-        <option>Chief Architect</option><option>Lead Builder</option><option>Builder</option><option>Reviewer</option>
-        <option>Critic</option><option>Tester</option><option>Researcher</option><option>CFO</option><option>Side helper</option><option>Backup</option>
-      </datalist>
-      <label>Which AI <select name="preset"></select></label>
-      <p id="agHelp" class="hint"></p>
-      <div data-for="cli">
-        <label>Command <input name="command" placeholder="claude" /></label>
-        <label>Arguments, one per line <textarea name="args" rows="4"></textarea></label>
-        <p class="hint">The prompt is sent on stdin, unless an argument contains <code>{prompt}</code>. <code>{outFile}</code> is a file the AI writes its answer to.</p>
+      <button id="drawerClose" class="ghost" title="Close">✕</button>
+    </div>
+    <label class="job">Job in this project <input id="dvJob" placeholder="No job yet. Type one, or press ⚡ Assign jobs" /></label>
+    <div class="tabs"><button data-dtab="chat" class="active">Private chat</button><button data-dtab="settings">Settings</button></div>
+    <div class="dtab" id="dtab-chat">
+      <div id="dmChat" class="chat"></div>
+      <div id="dmThinking" class="thinking"></div>
+      <div class="composer">
+        <textarea id="dmInput" rows="2" placeholder="Talk to just this AI…"></textarea>
+        <div class="row end"><button id="dmClear" class="ghost small">Clear</button><button id="dmSend" class="primary">Send</button></div>
       </div>
-      <div data-for="openai">
-        <label>API address <input name="baseUrl" placeholder="https://…/v1" /></label>
-        <label>Model <input name="model" /></label>
-        <p class="hint"><code>auto:deepseek,qwen!free</code> picks the newest model matching the first name it finds; <code>!free</code> = only free models.</p>
-      </div>
-      <div data-for="openai claude">
+    </div>
+    <div class="dtab" id="dtab-settings" hidden>
+      <form id="agentForm">
         <div class="grid2">
-          <label>Key name <input name="apiKeyEnv" placeholder="GROQ_API_KEY" /></label>
-          <label>Paste key (saved in hive/.env) <input id="agKey" type="password" autocomplete="off" placeholder="leave empty to keep" /></label>
+          <label>Name <input name="name" required /></label>
+          <label>Role <input name="role" list="roles" /></label>
         </div>
-      </div>
-      <div data-for="claude">
-        <div class="grid2">
+        <datalist id="roles">
+          <option>Chief Architect</option><option>Lead Builder</option><option>Builder</option><option>Reviewer</option><option>Critic</option>
+          <option>Tester</option><option>Researcher</option><option>Archivist</option><option>Side helper</option><option>Backup</option>
+        </datalist>
+        <label>Which AI <select name="preset"></select></label>
+        <p id="agHelp" class="hint"></p>
+        <div data-for="cli">
+          <label>Command <input name="command" placeholder="claude" /></label>
+          <label>Arguments, one per line <textarea name="args" rows="4"></textarea></label>
+          <p class="hint">The prompt goes in on stdin, unless an argument has <code>{prompt}</code>. <code>{outFile}</code> is a file the AI writes its answer to.</p>
+        </div>
+        <div data-for="openai">
+          <label>API address <input name="baseUrl" placeholder="https://…/v1" /></label>
+          <label>Model <input name="model" /></label>
+          <p class="hint"><code>auto:deepseek,qwen!free</code> picks the newest model matching the first name it finds; <code>!free</code> means only free models.</p>
+        </div>
+        <div data-for="openai claude" class="grid2">
+          <label>Key name <input name="apiKeyEnv" placeholder="GROQ_API_KEY" /></label>
+          <label>Paste key (kept on this computer) <input id="agKey" type="password" autocomplete="off" placeholder="leave empty to keep" /></label>
+        </div>
+        <div data-for="claude" class="grid2">
           <label>Model <input name="claudeModel" list="claudeModels" /></label>
           <label>Effort <select name="effort"><option>low</option><option>medium</option><option>high</option><option>xhigh</option><option>max</option></select></label>
         </div>
         <datalist id="claudeModels"><option value="claude-opus-5-5"></option><option value="claude-sonnet-5-5"></option><option value="claude-haiku-5-5"></option></datalist>
-      </div>
-      <div class="grid2">
-        <label data-worker>Reports to <select name="lead"><option value="1">Boss 1</option><option value="2">Boss 2</option></select></label>
-        <label>Colour <input name="color" type="color" /></label>
-      </div>
-      <div class="row">
+        <div class="grid2">
+          <label data-worker>Reports to <select name="lead"><option value="1">Boss 1</option><option value="2">Boss 2</option></select></label>
+          <label>Colour <input name="color" type="color" /></label>
+        </div>
         <label class="check"><input type="checkbox" name="enabled" /> On</label>
         <label class="check" data-worker><input type="checkbox" name="backup" /> Backup (takes over when someone fails)</label>
         <label class="check"><input type="checkbox" name="autopilot" /> Autopilot (picks up new inbox items)</label>
-      </div>
-      <menu>
-        <button type="button" id="agDelete" class="danger">Remove</button>
-        <span class="spacer"></span>
-        <button value="cancel" formnovalidate>Cancel</button>
-        <button value="save" class="primary">Save</button>
-      </menu>
-    </form>
-  </dialog>
+        <div class="row">
+          <button type="button" id="agDelete" class="danger">Remove</button>
+          <span class="spacer"></span>
+          <button type="submit" class="primary">Save</button>
+        </div>
+      </form>
+    </div>
+  </aside>
 
-  <dialog id="projectDialog">
+  <dialog id="projectDialog" class="glass">
     <form method="dialog" id="projectForm">
       <h3 id="pjTitle">Project</h3>
       <label>Name <input name="name" required /></label>
@@ -224,6 +288,27 @@
       <menu><button type="button" id="pjDelete" class="danger">Delete</button><span class="spacer"></span><button value="cancel" formnovalidate>Cancel</button><button value="save" class="primary">Save</button></menu>
     </form>
   </dialog>
+
+  <dialog id="critiqueDialog" class="glass">
+    <form method="dialog" id="critiqueForm">
+      <h3>Critique <span id="crWho"></span></h3>
+      <blockquote id="crQuote"></blockquote>
+      <label>What should change? <textarea name="text" rows="4" required placeholder="e.g. Too long. Always give me a 3-line summary first, then details."></textarea></label>
+      <p class="hint">The hive turns this into a reusable skill that every AI it applies to follows from now on.</p>
+      <menu><span class="spacer"></span><button value="cancel" formnovalidate>Cancel</button><button value="send" class="primary">Teach the hive</button></menu>
+    </form>
+  </dialog>
+
+  <dialog id="skillDialog" class="glass">
+    <form method="dialog" id="skillForm">
+      <h3>Skill</h3>
+      <div class="grid2"><label>Name <input name="name" required /></label><label>Applies to <input name="appliesTo" placeholder="all, boss, reviewer, @5…" /></label></div>
+      <label>What to do <textarea name="body" rows="7" placeholder="Write the rule or how-to in plain words."></textarea></label>
+      <menu><span class="spacer"></span><button value="cancel" formnovalidate>Cancel</button><button value="save" class="primary">Save</button></menu>
+    </form>
+  </dialog>
+
+  <div id="toasts" aria-live="polite"></div>
 
   <script type="module" src="/app.js"></script>
 </body>

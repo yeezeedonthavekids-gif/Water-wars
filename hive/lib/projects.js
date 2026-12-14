@@ -65,10 +65,30 @@ export function remove(pid) {
   emit("projects.change");
 }
 
-// ---- Chat threads: "team" is the shared chat; "dm-<agentId>" is a private chat with one AI.
+// ---- Chat threads: "team" is the shared chat; "dm-<agentId>" is a private chat with one AI;
+// "pair-<a>-<b>" is a private chat between two AIs (by number), which the user can read and comment on.
 const chats = new Map();
 const chatFile = (pid, thread) => (thread === "team" ? `chat/${pid}.json` : `chat/${pid}-${thread}.json`);
-const safeThread = (t) => (/^(team|dm-[\w-]+)$/.test(t || "team") ? t || "team" : "team");
+const safeThread = (t) => (/^(team|dm-[\w-]+|pair-\d+-\d+)$/.test(t || "team") ? t || "team" : "team");
+export const pairThread = (a, b) => `pair-${Math.min(a, b)}-${Math.max(a, b)}`;
+
+/** Every AI-to-AI private chat in a project, newest first. */
+export function pairThreads(pid) {
+  let files = [];
+  try {
+    files = fs.readdirSync(path.join(DATA_DIR, "chat"));
+  } catch {}
+  return files
+    .map((f) => f.match(new RegExp(`^${pid}-(pair-(\\d+)-(\\d+))\\.json$`)))
+    .filter(Boolean)
+    .map((m) => {
+      const log = chat(pid, m[1]);
+      const last = log.at(-1);
+      return { thread: m[1], a: Number(m[2]), b: Number(m[3]), count: log.length, at: last?.at ?? "", last: last?.text?.slice(0, 140) ?? "" };
+    })
+    .filter((t) => t.count)
+    .sort((x, y) => y.at.localeCompare(x.at));
+}
 
 export function chat(pid, thread = "team") {
   thread = safeThread(thread);

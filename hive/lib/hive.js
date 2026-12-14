@@ -37,8 +37,9 @@ function teamLines(self, project) {
     .join("\n");
 }
 
-function protocol(agent, canDelegate) {
+function protocol(agent, canDelegate, canAsk) {
   const keys = [
+    canAsk && `"ask": [{"to": 5, "message": "a question or a thought"}]   talk privately with one teammate (by number) to clarify something or share an idea; you get their reply back. The user can read these chats.`,
     canDelegate && `"delegate": [{"to": 3, "task": "clear, self-contained instructions"}]   hand work to teammates by number; you get their replies back`,
     `"read": ["Note name"]   read Main Brain notes; you get their text back`,
     `"search": "keywords"   search the Main Brain; you get matches back`,
@@ -58,11 +59,27 @@ Available keys:
 ${keys.map((k) => "- " + k).join("\n")}`;
 }
 
-export function buildPrompt(agent, project, task, { canDelegate, from, thread = "team" }) {
+const SPIRIT = `TEAM SPIRIT (important)
+- You are all on the same side. Be warm, kind and constructive with every teammate.
+- Thank people for good work and name what was good. If you disagree, say what works first, then suggest a better way as a next step. Never blame or mock.
+- When something is unclear, ask the teammate who knows (privately, with "ask") instead of guessing.`;
+const BOSS_SPIRIT = `- As a boss, keep EVERY message positive and encouraging: celebrate progress, frame fixes as exciting next steps, and make each teammate feel their job matters.`;
+
+function threadContext(project, thread, agent) {
+  const fmt = (e) => `${who(e.from)}${e.kind === "comment" ? " (comment)" : ""}: ${e.text.slice(0, 500)}`;
+  const log = P.chat(project.id, thread).slice(-12).map(fmt).join("\n");
+  if (!log) return "";
+  if (thread.startsWith("dm-")) return `\nYOUR PRIVATE CHAT WITH THE USER (only you and the user see this)\n${log}\n`;
+  const [, a, b] = thread.match(/^pair-(\d+)-(\d+)$/) ?? [];
+  const other = A.byNum(Number(a) === agent.num ? b : a);
+  return `\nYOUR PRIVATE CHAT WITH ${other ? `@${other.num} ${other.name}` : "a teammate"} (the user can read it and may add comments; follow the user's comments)\n${log}\n`;
+}
+
+export function buildPrompt(agent, project, task, { canDelegate, canAsk = false, from, thread = "team", audience }) {
   const notes = brain.listNotes().slice(0, 80).map((n) => n.path.replace(/\.md$/, ""));
   const fmt = (e) => `${who(e.from)}${e.to ? ` → @${e.to}` : ""}: ${e.text.slice(0, 500)}`;
   const chat = P.chat(project.id).slice(-14).map(fmt).join("\n");
-  const dm = thread !== "team" ? P.chat(project.id, thread).slice(-12).map(fmt).join("\n") : "";
+  const dm = thread !== "team" ? threadContext(project, thread, agent) : "";
   const tools = plugins.pluginTools(null);
   const mySkills = skills.forAgent(agent);
   const job = project.jobs?.[agent.num];
@@ -85,14 +102,16 @@ ${mySkills.length ? `\nSKILLS (the user taught the hive these; always follow the
 TEAM
 ${teamLines(agent, project)}
 
+${SPIRIT}
+${agent.boss ? BOSS_SPIRIT + "\n" : ""}
 RECENT TEAM CHAT
 ${chat || "(empty)"}
-${dm ? `\nYOUR PRIVATE CHAT WITH THE USER (only you and the user see this)\n${dm}\n` : ""}${tools.length ? `\nPLUGIN TOOLS\n${tools.map((t) => `- ${t.name}: ${t.description.slice(0, 160)}`).join("\n")}\n` : ""}
-${protocol(agent, canDelegate)}
+${dm}${tools.length ? `\nPLUGIN TOOLS\n${tools.map((t) => `- ${t.name}: ${t.description.slice(0, 160)}`).join("\n")}\n` : ""}
+${protocol(agent, canDelegate, canAsk)}
 
 Keep the visible part of your reply short: what you did, and anything the team should know.
 
-TASK${from ? ` (from ${from})` : ""}:
+${audience ? `The user sent this to: ${audience}. Only answer your own part; teammates who were not addressed stay focused on their work.\n\n` : ""}TASK${from ? ` (from ${from})` : ""}:
 ${task}`;
 }
 
@@ -133,7 +152,7 @@ function safeProjectPath(project, rel) {
   return abs;
 }
 
-async function execute(agent, project, actions, { canDelegate, depth, signal }) {
+async function execute(agent, project, actions, { canDelegate, canAsk, depth, signal }) {
   const followUp = [];
   const note = (s) => followUp.push(s);
   for (const n of [].concat(actions.note ?? [])) {
@@ -201,7 +220,32 @@ async function execute(agent, project, actions, { canDelegate, depth, signal }) 
     }),
   );
   followUp.push(...replies);
+  const asks = canAsk ? [].concat(actions.ask ?? []).slice(0, 3) : [];
+  if (actions.ask && !canAsk) note("You can't start another private chat from here; answer with what you know.");
+  followUp.push(...(await Promise.all(asks.map((q) => askTeammate(agent, project, q, { depth, signal })))));
   return followUp;
+}
+
+/** One AI privately asks another. The reply comes back; both sides land in a pair thread the user can read. */
+async function askTeammate(agent, project, q, { depth, signal }) {
+  const target = A.byNum(q.to);
+  const message = String(q.message ?? q.question ?? "").trim();
+  if (!target || target.id === agent.id) return `ASK @${q.to}: there is no other AI with that number.`;
+  if (!message) return `ASK @${q.to}: the message was empty.`;
+  if (!target.enabled || !A.isUsable(target)) return `ASK @${target.num} ${target.name}: unavailable right now (${A.status(target).reason || "off"}).`;
+  const thread = P.pairThread(agent.num, target.num);
+  P.post(project.id, { from: agent.num, to: target.num, kind: "msg", text: message }, thread);
+  emit("pair.ask", { project: project.id, from: agent.num, to: target.num, thread });
+  try {
+    // Runs outside the target's queue: the target may itself be busy waiting on someone.
+    const text = await doRun(target, project, message, { depth: depth + 1, signal, from: `@${agent.num} ${agent.name}, in a private chat`, thread, noAsk: true });
+    P.post(project.id, { from: target.num, to: agent.num, kind: "msg", text }, thread);
+    return `PRIVATE REPLY from @${target.num} ${target.name}:\n${text}`;
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    P.post(project.id, { from: target.num, kind: "error", text: e.message }, thread);
+    return `ASK @${target.num} ${target.name} failed: ${e.message}`;
+  }
 }
 
 // ---- Running agents --------------------------------------------------------------
@@ -215,13 +259,31 @@ export function runAgent(agent, project, task, opts = {}) {
   return run;
 }
 
-async function doRun(agent, project, task, { depth = 0, signal, from, thread } = {}) {
+const clipLine = (t, n = 90) => {
+  const line = String(t).split("\n").find((l) => l.trim())?.trim() ?? "";
+  return line.length > n ? line.slice(0, n - 1) + "…" : line;
+};
+/** A short line for the "Now working" panel: what this AI is doing right now. */
+export function describeActivity(task, { activity, thread, agent } = {}) {
+  if (activity) return activity;
+  const pair = String(thread ?? "").match(/^pair-(\d+)-(\d+)$/);
+  if (pair) {
+    const other = A.byNum(Number(pair[1]) === agent?.num ? pair[2] : pair[1]);
+    return `private chat with ${other ? other.name : "a teammate"}: ${clipLine(task, 60)}`;
+  }
+  if (String(thread ?? "").startsWith("dm-")) return `chatting with you: ${clipLine(task, 60)}`;
+  return clipLine(task);
+}
+
+async function doRun(agent, project, task, { depth = 0, signal, from, thread, noAsk = false, audience, activity } = {}) {
   if (signal?.aborted) throw new Error("cancelled");
   const canDelegate = !!agent.boss && depth <= 1;
-  const base = buildPrompt(agent, project, task, { canDelegate, from, thread });
+  const canAsk = !noAsk && depth <= 2;
+  const base = buildPrompt(agent, project, task, { canDelegate, canAsk, from, thread, audience });
   let transcript = "";
   let last = "";
-  A.setBusy(agent.id, true);
+  const doing = describeActivity(task, { activity, thread, agent });
+  A.setBusy(agent.id, true, doing);
   try {
     for (let round = 0; round < MAX_ROUNDS; round++) {
       let prompt = base + transcript;
@@ -229,14 +291,14 @@ async function doRun(agent, project, task, { depth = 0, signal, from, thread } =
       const out = await A.call(agent, { prompt, cwd: project.dir, signal });
       const { clean, actions, errors } = parseBlocks(out);
       if (clean) last = clean;
-      const followUp = await execute(agent, project, actions, { canDelegate, depth, signal });
+      const followUp = await execute(agent, project, actions, { canDelegate, canAsk, depth, signal });
       if (errors.length) followUp.push(`Your hive block wasn't valid JSON (${errors[0]}). Send it again if it mattered.`);
       if (!followUp.length || round === MAX_ROUNDS - 1) break;
       transcript += `\n\n---\nYOUR PREVIOUS REPLY:\n${out}\n\n---\nRESULTS:\n${followUp.join("\n\n")}\n\nContinue the task with these results. End with a short summary for the team.`;
     }
     return last || "(done, no message)";
   } finally {
-    A.setBusy(agent.id, false);
+    A.setBusy(agent.id, false, doing);
   }
 }
 
@@ -268,19 +330,26 @@ function track(pid) {
 }
 
 // ---- Chat ------------------------------------------------------------------------
-/** A user message. "@3 ..." talks to just that AI; otherwise Boss 1 answers. */
-export async function chat(pid, message) {
+/** Who a team-chat message is for: "all", a list of AI numbers, or @mentions in the text. Default Boss 1. */
+export function recipients(message, to) {
+  if (to === "all") return A.list().filter((a) => a.enabled && A.status(a).state !== "off");
+  const nums = new Set([...(Array.isArray(to) ? to : []), ...[...String(message).matchAll(/@(\d+)/g)].map((m) => m[1])].map(Number));
+  return nums.size ? [...nums].map((n) => A.byNum(n)).filter(Boolean) : [A.boss(1)].filter(Boolean);
+}
+
+/** A user message to the team chat, answered only by the AIs it is addressed to. */
+export async function chat(pid, message, { to } = {}) {
   const project = P.get(pid);
-  P.post(pid, { from: "you", kind: "msg", text: message });
-  const nums = [...new Set([...message.matchAll(/@(\d+)/g)].map((m) => Number(m[1])))];
-  const targets = nums.length ? nums.map((n) => A.byNum(n)).filter(Boolean) : [A.boss(1)];
+  const targets = recipients(message, to);
+  const audience = to === "all" ? "everyone" : targets.map((a) => `@${a.num} ${a.name}`).join(", ");
+  P.post(pid, { from: "you", kind: "msg", text: message, toList: to === "all" ? "all" : targets.map((a) => a.num) });
   if (!targets.length) return P.post(pid, { from: "hive", kind: "system", text: "Nobody has that number." });
   const t = track(pid);
   try {
     await Promise.all(
       targets.map(async (a) => {
         try {
-          const { who: doer, text } = await runWithBackup(a, project, message, { signal: t.signal, from: "the user" });
+          const { who: doer, text } = await runWithBackup(a, project, message, { signal: t.signal, from: "the user", audience });
           P.post(pid, { from: doer.num, kind: "msg", text });
         } catch (e) {
           P.post(pid, { from: a.num, kind: "error", text: e.message });
@@ -312,14 +381,14 @@ export async function discussAndBuild(pid, message) {
   P.saveRoadmap(project);
   const t = track(pid);
   try {
-    const draft = await runAgent(b1, project, `The user wants: ${message}\n\nDraft a plan as a numbered list of 3 to 8 concrete tasks, each doable by the team in one go. Say which teammates (by @number) should do what. Do not build anything yet.`, { signal: t.signal, from: "the user" });
+    const draft = await runAgent(b1, project, `The user wants: ${message}\n\nDraft a plan as a numbered list of 3 to 8 concrete tasks, each doable by the team in one go. Say which teammates (by @number) should do what. Do not build anything yet.`, { signal: t.signal, from: "the user", activity: `planning: ${clipLine(message, 70)}` });
     P.post(pid, { from: b1.num, kind: "msg", text: draft });
     let critique = "";
     if (b2 && A.isUsable(b2)) {
-      critique = await runAgent(b2, project, `Boss 1 (${b1.name}) proposed this plan for "${message}":\n\n${draft}\n\nAs Boss 2, reply briefly: what would you change, add, or reorder? Do not build anything yet.`, { signal: t.signal, depth: 2, from: `@${b1.num} ${b1.name}` });
+      critique = await runAgent(b2, project, `Boss 1 (${b1.name}) proposed this plan for "${message}":\n\n${draft}\n\nAs Boss 2, reply briefly: what would you change, add, or reorder? Do not build anything yet.`, { signal: t.signal, depth: 2, from: `@${b1.num} ${b1.name}`, activity: `reviewing ${b1.name}'s plan` });
       P.post(pid, { from: b2.num, kind: "msg", text: critique });
     }
-    const final = await runAgent(b1, project, `Finalize the roadmap for "${message}".\nYour draft:\n${draft}\n\n${critique ? `Boss 2 (${b2.name}) said:\n${critique}\n\n` : ""}Reply with one sentence, then a hive block with "roadmap" (the final tasks, in order) and "jobs" (exactly ONE clear job for EVERY available teammate, by number, matching what they're best at). Do not delegate yet.`, { signal: t.signal, from: "the hive" });
+    const final = await runAgent(b1, project, `Finalize the roadmap for "${message}".\nYour draft:\n${draft}\n\n${critique ? `Boss 2 (${b2.name}) said:\n${critique}\n\n` : ""}Reply with one sentence, then a hive block with "roadmap" (the final tasks, in order) and "jobs" (exactly ONE clear job for EVERY available teammate, by number, matching what they're best at). Do not delegate yet.`, { signal: t.signal, from: "the hive", activity: "finalizing the roadmap and jobs" });
     if (!P.get(pid).roadmap.tasks.length || P.get(pid).roadmap.state !== "ready") {
       const fallback = roadmapFromText(final).length ? roadmapFromText(final) : roadmapFromText(draft);
       if (!fallback.length) throw new Error("the bosses didn't agree on a roadmap");
@@ -366,7 +435,7 @@ export async function runRoadmap(pid) {
           b1,
           project,
           `ROADMAP TASK ${i + 1} of ${rm.tasks.length}: ${task.title}\n\n${done ? `Already done:\n${done}\n\n` : ""}Get this task done now. Delegate the building to Boss 2 and the right teammates, have a reviewer or tester check the result if useful, then reply with a short summary of what was done.`,
-          { signal: t.signal, from: "the roadmap" },
+          { signal: t.signal, from: "the roadmap", activity: `leading task ${i + 1}: ${clipLine(task.title, 60)}` },
         );
         task.status = "done";
         task.result = text;
@@ -436,6 +505,28 @@ export async function dm(pid, agentId, message) {
   }
 }
 
+/** The user comments on a private chat between two AIs. Both see it; the one who started the chat answers. */
+export async function comment(pid, thread, text) {
+  const project = P.get(pid);
+  const m = String(thread).match(/^pair-(\d+)-(\d+)$/);
+  if (!m) throw new Error("comments are for private chats between AIs");
+  P.post(pid, { from: "you", kind: "comment", text }, thread);
+  const log = P.chat(pid, thread);
+  const mention = text.match(/@(\d+)/)?.[1];
+  const pick = [Number(mention), log.find((e) => typeof e.from === "number")?.from, Number(m[1])].find((n) => n === Number(m[1]) || n === Number(m[2]));
+  const agent = A.byNum(pick);
+  if (!agent || !A.isUsable(agent)) return;
+  const t = track(pid);
+  try {
+    const reply = await doRun(agent, project, `The user commented on your private chat: "${text}". Reply to the comment and adjust your plan if needed.`, { depth: 2, signal: t.signal, from: "the user", thread, noAsk: true });
+    P.post(pid, { from: agent.num, kind: "msg", text: reply }, thread);
+  } catch (e) {
+    P.post(pid, { from: agent.num, kind: "error", text: e.message }, thread);
+  } finally {
+    t.done();
+  }
+}
+
 // ---- Jobs ------------------------------------------------------------------------
 /** Ask Boss 1 to (re)assign exactly one job to every available AI. */
 export async function assignJobs(pid) {
@@ -443,7 +534,7 @@ export async function assignJobs(pid) {
   const b1 = A.boss(1);
   const t = track(pid);
   try {
-    const text = await runAgent(b1, project, `Give every available teammate exactly ONE clear job for this project (goal: ${project.goal || "see the chat"}), matching what each is best at. Reply with one sentence and a hive block with "jobs". Do not delegate.`, { signal: t.signal, depth: 2, from: "the user" });
+    const text = await runAgent(b1, project, `Give every available teammate exactly ONE clear job for this project (goal: ${project.goal || "see the chat"}), matching what each is best at. Reply with one sentence and a hive block with "jobs". Do not delegate.`, { signal: t.signal, depth: 2, from: "the user", activity: "giving every AI a job" });
     P.post(pid, { from: b1.num, kind: "msg", text });
   } catch (e) {
     P.post(pid, { from: b1.num, kind: "error", text: e.message });
@@ -510,7 +601,7 @@ function archiveTask(project, index, task) {
   } catch {}
   const archivist = A.list().find((a) => !a.boss && A.isUsable(a) && /brain|vault|archiv|note|document|memory/i.test(project.jobs?.[a.num] ?? a.role));
   if (!archivist) return;
-  runAgent(archivist, project, `The team just finished a task. Save what's worth remembering long-term (decisions, how things work, gotchas, reusable ideas) into the Main Brain as small linked notes using the "note" key. Link them to [[${noteSafe(project.name)}]].\n\nTask: ${task.title}\nResult: ${task.result.slice(0, 3000)}`, { from: "the hive (auto-archive)" })
+  runAgent(archivist, project, `The team just finished a task. Save what's worth remembering long-term (decisions, how things work, gotchas, reusable ideas) into the Main Brain as small linked notes using the "note" key. Link them to [[${noteSafe(project.name)}]].\n\nTask: ${task.title}\nResult: ${task.result.slice(0, 3000)}`, { from: "the hive (auto-archive)", activity: `filing "${clipLine(task.title, 50)}" into the brain` })
     .then((text) => P.post(project.id, { from: archivist.num, kind: "system", text: `🧠 ${text.slice(0, 200)}` }))
     .catch(() => {});
 }
@@ -540,7 +631,7 @@ export function processItem(itemId, agentId) {
   inbox.updateItem(item.id, { status: "working", assignedTo: agent.id });
   const mode = MODES[item.mode] ?? "";
   P.post(project.id, { from: "hive", to: agent.num, kind: "delegate", text: `Inbox: ${item.title} (${item.mode})` });
-  return runAgent(agent, project, `Process this inbox item in this mode: ${mode}\n\n${inbox.itemText(item)}\n\nWhen finished, summarise what you did.`, { from: "the inbox" })
+  return runAgent(agent, project, `Process this inbox item in this mode: ${mode}\n\n${inbox.itemText(item)}\n\nWhen finished, summarise what you did.`, { from: "the inbox", activity: `inbox: ${clipLine(item.title, 60)}` })
     .then((text) => {
       inbox.updateItem(item.id, { status: "done", result: text.slice(0, 500) });
       P.post(project.id, { from: agent.num, kind: "msg", text });

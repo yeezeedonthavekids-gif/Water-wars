@@ -16,7 +16,19 @@ Everyone shares one **Main Brain** (an Obsidian vault) and one **Mini Brain**
             ⬡8 Gemini CLI   ⬡9 Pollinations   ⬡10 OpenRouter   (dashed = backups)
 ```
 
-## Set up (Windows, Mac or Linux)
+## Get the app (Windows .exe)
+
+Every change to `hive/` builds Windows downloads on GitHub (Actions → **Hive desktop (Windows)**,
+also published as the **Hive (latest build)** pre-release):
+
+- **Hive-Setup-x.y.z.exe** installs Hive with a Start-menu shortcut.
+- **Hive-x.y.z-portable.exe** runs without installing.
+
+Windows may warn that the app isn't signed: click **More info → Run anyway**. Your vault,
+chats and keys live in `%APPDATA%\Hive`, so updating the app keeps them.
+You still need step 2 below (Claude Code and Codex installed and logged in) for the bosses.
+
+## Set up from source (Windows, Mac or Linux)
 
 1. Install [Node.js](https://nodejs.org) 22 or newer.
 2. Install and log in to the bosses (no API keys, these use your subscriptions):
@@ -31,7 +43,9 @@ Everyone shares one **Main Brain** (an Obsidian vault) and one **Mini Brain**
    ```bash
    cd hive
    npm install
-   npm start             # → http://127.0.0.1:4321
+   npm start             # → http://127.0.0.1:4321 in your browser
+   npm run app           # or: the desktop app window
+   npm run dist          # build the Windows .exe yourself (on Windows)
    ```
 
 An AI with an **orange dot** still needs installing or a key; click it to see how.
@@ -44,17 +58,32 @@ Free tiers have daily limits. When one runs out, a **backup** takes over automat
 - **Discuss + build**: describe what you want. Boss 1 drafts a plan, Boss 2 critiques it,
   Boss 1 turns it into a **roadmap**, then the hive builds it task by task, delegating to
   teammates. Use **Pause after this task**, **Cancel**, and **Resume** any time.
-- **Send**: plain messages go to Boss 1. **`@3 …`** talks to just AI number 3 (`@2 @5 …` for several).
-- **Click any hexagon** to change its role, which AI it is, its model, who it reports to,
-  whether it's a backup, or to turn it off. **+ Add** adds another AI.
+- **Team chat** is shared by every AI. Pick who answers with **To:** (one AI, several, or
+  **All**) so the others aren't interrupted. Default: Boss 1. `@3` in a message works too.
+- **Side chats**: when an AI needs to clarify something or share a thought, it messages a
+  teammate privately (e.g. Mistral asks Groq). Read every side chat in the **Side chats**
+  tab and **comment**; both AIs see your comment and one replies.
+- **Now working** (left) says what every AI is doing right now, or its job when idle.
+- **⚡ Assign jobs**: the bosses give every AI exactly one job for the project (also done
+  automatically by Discuss + build). Edit any job by clicking the AI.
+- **Click any hexagon** to open its drawer: a **private chat** with just that AI, its job,
+  and **Settings** (role, which AI it is, model, key, who it reports to, backup, on/off).
+  The **＋** hexagon adds another AI.
+- **👍 / ✎ Critique** on any AI answer: a critique is turned into a **skill**, a short rule in
+  the vault's `Skills/` folder that every AI it applies to follows from then on.
+- The bosses are told to keep every message positive and encouraging, and everyone to be
+  kind and constructive with each other.
 
 | Tab | What it does |
 |---|---|
-| **Hive** | The team map, roadmap and team chat. Live activity shows every delegation, note and file written. |
-| **Inbox** | Drop in anything (notes, links, PDFs, images, 3D models, code, data) and give it to an AI. |
-| **Main Brain** | Browse, search, edit and link notes, with a graph view. It's a plain folder of `.md` files: open it in Obsidian too. Use your own vault with `HIVE_VAULT=/path/to/vault npm start`. |
-| **Mini Brain** | The hive's **focus** line plus the newest 60 thoughts. Press **→ Main Brain** to keep one forever. |
-| **Plugins** | MCP servers (Blender, files, fetch, or any custom one) that every AI can use. |
+| **Hive** | Now working, the animated team map, roadmap, team chat and side chats. |
+| **Brain** | The Main Brain as a spinning **galaxy**: notes are stars, links are light threads, new notes flash in. Left drag spins, right drag moves, scroll zooms, click a star to read or edit it. ⚙ has glow, colour, rings, beads, comets and more. It's a plain folder of `.md` files: open it in Obsidian too, or use your own vault with `HIVE_VAULT=/path/to/vault`. |
+| **Mini** | The hive's **focus** line plus the newest 60 thoughts. Press **→ Main Brain** to keep one forever. |
+| **Inbox** | Drop in anything (notes, links, PDFs, images, 3D models, code, data) and give it to an AI. Everything is also filed into the vault under `Sources/`. |
+| **Add-ons** | Shared **skills** (learned from your critiques or written by you) and one-click **plug-ins** (Roblox Studio, Blender, web browser, live docs, fetch, files, or any MCP server) that every AI can use. |
+
+Finished roadmap tasks are logged into the vault automatically (`Projects/<name> log`), and
+an AI whose job mentions the brain or notes distils them into linked notes.
 
 ## How the AIs work together
 
@@ -69,8 +98,8 @@ the recent chat. To act on the hive, it ends its reply with a small JSON block:
 ```
 ````
 
-Keys: `delegate` (bosses only), `read`, `search`, `note`, `mini`, `focus`, `files`,
-`roadmap` (bosses only) and `tool` (plugins). When the block asks for something with a
+Keys: `delegate` (bosses only), `ask` (a private side chat with one teammate), `read`,
+`search`, `note`, `mini`, `focus`, `files`, `roadmap` and `jobs` (bosses only) and `tool` (plugins). When the block asks for something with a
 result (teammates' replies, notes, tool output), Hive calls the AI again with the results.
 Boss 1 can delegate to Boss 2 and everyone else; Boss 2 delegates to the members.
 
@@ -82,7 +111,7 @@ are renamed.
 ### Blender
 1. Install the [BlenderMCP](https://github.com/ahujasid/blender-mcp) add-on in Blender and click **Connect** in its sidebar.
 2. Install [uv](https://docs.astral.sh/uv/).
-3. In Hive → Plugins → **blender → Add**. The bosses now get Blender tools (create objects, run Blender Python, import the 3D files you drop into the inbox, …).
+3. In Hive → Add-ons → **Blender → Add**. The bosses now get Blender tools (create objects, run Blender Python, import the 3D files you drop into the inbox, …).
 
 ## The optional Claude API
 The **Claude API (paid per use)** preset is still available for any hexagon. It's billed
@@ -98,5 +127,5 @@ project folder. Closing Hive stops every AI it started.
 
 ## Tests
 ```bash
-npm test   # fake Claude Code/Codex, fake free APIs and a fake MCP plugin: plan, delegate, backup, roadmap
+npm test   # fake Claude Code/Codex, fake free APIs and a fake MCP plugin: plan, jobs, delegate, side chats, backup, roadmap, skills
 ```

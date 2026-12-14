@@ -26,6 +26,7 @@ export const DEFAULTS = {
   stars: true,
   folderNames: true,
   quality: "fast",
+  saveGpu: true,
 };
 
 const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;

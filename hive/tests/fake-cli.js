@@ -7,6 +7,10 @@ process.stdin.on("end", () => {
   const say = (s) => process.stdout.write(s + "\n");
   const block = (o) => "```hive\n" + JSON.stringify(o) + "\n```";
   if (role === "boss1") {
+    if (prompt.includes("TASK (from the user") && prompt.includes("ASK TEST")) {
+      if (prompt.includes("PRIVATE REPLY from @3")) return say("Thanks @3, great point!");
+      return say("Let me check with @3." + block({ ask: [{ to: 3, message: "Is the map fun?" }] }));
+    }
     if (prompt.includes("Draft a plan")) return say("1. Make the map\n2. Add a finish line");
     if (prompt.includes("Finalize the roadmap")) return say("Final plan.\n" + block({ roadmap: ["Make the map", "Add a finish line"], jobs: { 2: "Build every stage", 3: "Keep the vault notes up to date", 4: "Playtest each stage" } }));
     if (prompt.includes("ROADMAP TASK") && !prompt.includes("RESULTS:"))

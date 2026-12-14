@@ -185,15 +185,20 @@ export const get = (agentId) => agents.find((a) => a.id === agentId);
 export const byNum = (num) => agents.find((a) => a.num === Number(num));
 export const boss = (n) => agents.find((a) => a.boss === n);
 
-export function setBusy(agentId, on) {
-  rt(agentId).busy += on ? 1 : -1;
-  emit("agent.status", { agent: agentId });
+/** Mark an AI busy (with a short line saying what it's doing) or done. */
+export function setBusy(agentId, on, activity = "") {
+  const r = rt(agentId);
+  r.busy += on ? 1 : -1;
+  r.doing ??= [];
+  if (on) r.doing.push(activity);
+  else r.doing.splice(r.doing.lastIndexOf(activity) >= 0 ? r.doing.lastIndexOf(activity) : 0, 1);
+  emit("agent.status", { agent: agentId, activity: r.doing.at(-1) ?? "" });
 }
 
 export function publicList() {
   return list().map((a) => {
     const s = status(a);
-    return { ...a, status: s.state, statusReason: s.reason, activeModel: rt(a.id).model || "", help: PRESETS[a.preset]?.help ?? "", link: PRESETS[a.preset]?.link ?? "" };
+    return { ...a, status: s.state, statusReason: s.reason, activeModel: rt(a.id).model || "", activity: rt(a.id).doing?.at(-1) ?? "", help: PRESETS[a.preset]?.help ?? "", link: PRESETS[a.preset]?.link ?? "" };
   });
 }
 

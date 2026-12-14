@@ -53,7 +53,13 @@ route("POST", "/api/skills", ({ body }) => skills.save({ name: body.name, applie
 route("POST", "/api/skills/enabled", ({ body }) => (skills.setEnabled(body.path, !!body.enabled), { ok: true }));
 route("DELETE", "/api/skills", ({ query }) => (skills.remove(query.get("path")), { ok: true }));
 // Fire and forget: progress streams over /api/events.
-route("POST", "/api/projects/:id/chat", ({ params, body }) => (hive.chat(params.id, String(body.message || "")), { queued: true }));
+route("POST", "/api/projects/:id/chat", ({ params, body }) => (hive.chat(params.id, String(body.message || ""), { to: body.to }), { queued: true }));
+route("GET", "/api/projects/:id/threads", ({ params }) => P.pairThreads(params.id));
+route("POST", "/api/projects/:id/comment", ({ params, body }) => {
+  if (!/^pair-\d+-\d+$/.test(String(body.thread))) throw new Error("comments are for private chats between AIs");
+  hive.comment(params.id, body.thread, String(body.text || "")).catch(() => {});
+  return { queued: true };
+});
 route("POST", "/api/projects/:id/build", ({ params, body }) => (hive.discussAndBuild(params.id, String(body.message || "")), { queued: true }));
 route("POST", "/api/projects/:id/resume", ({ params }) => (hive.runRoadmap(params.id), { queued: true }));
 route("POST", "/api/projects/:id/pause-after", ({ params, body }) => (hive.setPauseAfter(params.id, body.on), { ok: true }));

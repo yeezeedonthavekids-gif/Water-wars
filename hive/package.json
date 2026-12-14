@@ -4,12 +4,52 @@
   "description": "Hive: two boss AIs sharing a Main Brain (Obsidian vault) and a Mini Brain, with MCP/AI plugins",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test tests/hive.test.js"
+    "test": "node --test tests/hive.test.js",
+    "app": "electron .",
+    "dist": "electron-builder --win nsis portable --publish never"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.21.0",
     "@modelcontextprotocol/sdk": "^1.32.2"
   },
   "private": true,
-  "type": "module"
+  "type": "module",
+  "main": "electron/main.js",
+  "build": {
+    "appId": "app.hive.desktop",
+    "productName": "Hive",
+    "copyright": "Hive",
+    "files": [
+      "server.js",
+      "lib/**",
+      "public/**",
+      "electron/**",
+      "build/icon.png",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Hive-Setup-${version}.exe",
+      "shortcutName": "Hive"
+    },
+    "portable": {
+      "artifactName": "Hive-${version}-portable.exe"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  }
 }

@@ -1,0 +1,48 @@
+# Builds the Hive desktop app for Windows (installer + portable .exe) whenever hive/ changes.
+# Download it from the "Hive (latest build)" release, or from the run's artifacts.
+name: Hive desktop (Windows)
+
+on:
+  push:
+    branches: [claude/gracious-franklin-g6xaqm]
+    paths: ["hive/**", ".github/workflows/hive-desktop.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: hive
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: hive/package-lock.json
+      - run: npm ci
+      - name: Tests
+        run: npm test
+        continue-on-error: true
+      - name: Build Hive.exe
+        run: npm run dist
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hive-windows
+          path: |
+            hive/dist/*.exe
+      - name: Publish to the "hive-latest" release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete hive-latest --yes --cleanup-tag || true
+          gh release create hive-latest dist/*.exe --prerelease --target "$GITHUB_SHA" \
+            --title "Hive (latest build)" \
+            --notes "Windows build of Hive from ${GITHUB_SHA::7}. Hive-Setup installs it; the portable .exe runs without installing. Windows may warn because the app isn't code-signed: click More info, then Run anyway."
