@@ -144,7 +144,9 @@ export function parseBlocks(text) {
       else actions[k] = v;
     }
   }
-  return { clean: text.replace(re, "").trim(), actions, errors };
+  // Some models add an empty JSON block when they have nothing to do: hide it.
+  const empty = /```(?:json|hive)?\s*\n?\s*(?:\{\s*\})?\s*```/g;
+  return { clean: text.replace(re, "").replace(empty, "").trim(), actions, errors };
 }
 
 function safeProjectPath(project, rel) {

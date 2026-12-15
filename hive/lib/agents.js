@@ -34,7 +34,7 @@ export const PRESETS = {
     label: "Codex (your ChatGPT subscription)",
     provider: "cli",
     command: "codex",
-    args: ["exec", "--full-auto", "--skip-git-repo-check", "--output-last-message", "{outFile}", "-"],
+    args: ["exec", "--sandbox", "workspace-write", "--skip-git-repo-check", "--output-last-message", "{outFile}", "-"],
     help: "Install Codex (npm i -g @openai/codex), then run `codex login` and sign in with ChatGPT.",
     link: "https://github.com/openai/codex",
   },
@@ -43,6 +43,8 @@ export const PRESETS = {
     provider: "cli",
     command: "gemini",
     args: [],
+    // Headless Gemini CLI refuses folders it hasn't been told to trust; Hive's project folders are yours.
+    env: { GEMINI_CLI_TRUST_WORKSPACE: "true" },
     help: "Install Gemini CLI (npm i -g @google/gemini-cli), run `gemini` once and log in with Google.",
     link: "https://github.com/google-gemini/gemini-cli",
   },
@@ -107,6 +109,8 @@ export const PRESETS = {
     baseUrl: "https://text.pollinations.ai/openai",
     apiKeyEnv: "",
     model: "openai",
+    // Pollinations renames models often; if one is refused, Hive tries the next.
+    fallbackModels: ["openai-fast", "mistral", "qwen-coder", "deepseek", "llama"],
     help: "Free and keyless, but slower and less reliable. Good as a backup.",
     link: "https://pollinations.ai",
   },
@@ -193,6 +197,11 @@ if (!agents) {
   }
 }
 // AIs saved by older versions get the newer settings' defaults.
+// Newer Codex dropped --full-auto; the same thing is now "--sandbox workspace-write".
+for (const a of agents) {
+  const i = a.provider === "cli" ? (a.args ?? []).indexOf("--full-auto") : -1;
+  if (i >= 0 && /codex/i.test(a.command)) a.args.splice(i, 1, "--sandbox", "workspace-write"), writeJSON(FILE, agents);
+}
 for (const a of agents) a.dailyLimit ??= PRESETS[a.preset]?.dailyLimit ?? 0;
 const save = () => writeJSON(FILE, agents);
 
@@ -424,7 +433,7 @@ async function callCli(a, prompt, cwd, signal) {
   );
   const needsShell = isWin && /\.(cmd|bat)$/i.test(exe);
   return new Promise((resolve, reject) => {
-    const opts = { cwd, env: process.env, windowsHide: true };
+    const opts = { cwd, env: { ...process.env, ...(PRESETS[a.preset]?.env ?? {}) }, windowsHide: true };
     const child = needsShell
       ? spawn(`"${exe}" ${args.map((x) => (/[\s"&|<>^]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x)).join(" ")}`, { ...opts, shell: true })
       : spawn(exe, args, opts);
@@ -491,7 +500,7 @@ async function resolveModel(a, headers, signal) {
   return chosen.id;
 }
 
-const TIER_HINT = /tier|subscription|plan|not available|not allowed|no access|does not have access|not found|no endpoints/i;
+const TIER_HINT = /tier|subscription|plan|not available|not allowed|no access|does not have access|not found|no endpoints|invalid model|unknown model/i;
 const BAD_KEY_HINT = /api[ _-]?key|unauthori[sz]ed|invalid.*(key|token)|authenticat/i;
 
 /** The readable part of a provider's error body (its "message"), not the whole JSON. */

@@ -70,6 +70,10 @@ test("seeded team: Claude Code is Boss 1, Codex is Boss 2", () => {
   assert.deepEqual(A.list().map((a) => a.num), [1, 2, 3, 4, 5, 6]);
 });
 
+test("an empty JSON block some models add is hidden", () => {
+  assert.equal(hive.parseBlocks("yes\n```json\n{}\n```").clean, "yes");
+});
+
 test("hive blocks parse, including trailing commas", () => {
   const { clean, actions, errors } = hive.parseBlocks('Hi\n```hive\n{"mini": ["a",], "focus": "x",}\n```');
   assert.equal(clean, "Hi");
@@ -245,12 +249,14 @@ test("old teams move from OpenRouter to OpenCode and Mistral leaves (once)", asy
     { id: "d", num: 3, name: "DeepSeek", preset: "openrouter", provider: "openai", baseUrl: "https://openrouter.ai/api/v1", apiKeyEnv: "OPENROUTER_API_KEY", model: "auto:deepseek!free", dailyLimit: 50 },
     { id: "m", num: 5, name: "Mistral", preset: "openrouter", provider: "openai", model: "auto:mistral!free" },
     { id: "m2", num: 6, name: "Old Mistral", preset: "mistral", provider: "openai", model: "mistral-medium-latest" },
+    { id: "c", num: 2, boss: 2, name: "Codex", preset: "codex", provider: "cli", command: "codex", args: ["exec", "--full-auto", "--skip-git-repo-check", "-"] },
     { id: "o", num: 10, name: "OpenRouter", preset: "openrouter", provider: "openai", model: "auto:gpt-oss!free", backup: true },
   ];
   fs.writeFileSync(path.join(dir, "agents.json"), JSON.stringify(old));
   const run = () => JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", `const A = await import(${JSON.stringify(path.join(here, "../lib/agents.js"))}); console.log(JSON.stringify(A.list()))`], { env: { ...process.env, HIVE_DATA: dir, HIVE_ENV_FILE: path.join(dir, ".env") } }).toString().trim().split("\n").at(-1));
   const after = run();
-  assert.deepEqual(after.map((a) => a.name), ["Claude Code", "DeepSeek", "OpenCode"]);
+  assert.deepEqual(after.map((a) => a.name), ["Claude Code", "Codex", "DeepSeek", "OpenCode"]);
+  assert.deepEqual(after.find((a) => a.name === "Codex").args, ["exec", "--sandbox", "workspace-write", "--skip-git-repo-check", "-"]);
   const ds = after.find((a) => a.name === "DeepSeek");
   assert.equal(ds.preset, "opencode");
   assert.equal(ds.provider, "cli");
@@ -260,7 +266,7 @@ test("old teams move from OpenRouter to OpenCode and Mistral leaves (once)", asy
   const list = JSON.parse(fs.readFileSync(path.join(dir, "agents.json"), "utf8"));
   list.push({ id: "m3", num: 7, name: "Mistral again", preset: "custom-api", provider: "openai", model: "x" });
   fs.writeFileSync(path.join(dir, "agents.json"), JSON.stringify(list));
-  assert.equal(run().length, 4);
+  assert.equal(run().length, 5);
 });
 
 test("busy servers are retried, and errors are short and readable", async () => {
