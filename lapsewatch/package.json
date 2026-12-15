@@ -1,0 +1,23 @@
+{
+  "name": "lapsewatch",
+  "version": "1.0.0",
+  "description": "Daily monitoring of silent website failures for agencies",
+  "scripts": {
+    "dev": "wrangler dev --test-scheduled",
+    "typecheck": "tsc -p .",
+    "test": "tsx --test tests/unit.test.ts",
+    "test:e2e": "bash tests/e2e/run.sh",
+    "db:migrate:local": "wrangler d1 migrations apply lapsewatch --local",
+    "db:migrate": "wrangler d1 migrations apply lapsewatch --remote",
+    "deploy": "wrangler deploy",
+    "prospects": "node scripts/prospects.mjs 7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261211.1",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.173.1"
+  },
+  "private": true,
+  "type": "module"
+}

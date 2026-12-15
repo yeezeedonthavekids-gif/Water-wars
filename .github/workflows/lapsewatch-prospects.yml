@@ -1,0 +1,14 @@
+name: Lapsewatch weekly prospect digest
+on:
+  schedule: [{ cron: "17 14 * * 1" }]
+  workflow_dispatch:
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node lapsewatch/scripts/prospects.mjs 7 > prospects.md
+      - uses: actions/upload-artifact@v4
+        with: { name: prospects, path: prospects.md }
